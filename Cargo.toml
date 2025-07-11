@@ -1,0 +1,47 @@
+[package]
+name = "alloy-reorg-monitor"
+version = "0.1.0"
+edition = "2021"
+authors = ["Alloy Contributors"]
+license = "MIT OR Apache-2.0"
+description = "Fast, memory-efficient blockchain reorganization detection for Ethereum"
+documentation = "https://docs.rs/alloy-reorg-monitor"
+homepage = "https://github.com/SkandaBhat/alloy-reorg-monitor"
+repository = "https://github.com/SkandaBhat/alloy-reorg-monitor"
+readme = "README.md"
+keywords = ["ethereum", "blockchain", "reorg", "reorganization", "alloy"]
+categories = ["cryptography::cryptocurrencies", "network-programming", "asynchronous"]
+exclude = [".github/", ".gitignore", "CONTRIBUTING.md"]
+
+[dependencies]
+# Core Alloy dependencies - minimal set for v1
+alloy-provider = "1.0"
+alloy-network = "1.0" 
+alloy-consensus = "1.0"
+alloy-primitives = "1.2"
+alloy-rpc-types = "1.0"
+alloy-transport = "1.0"
+
+# Async runtime
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "time"] }
+futures = "0.3"
+
+# Channels
+async-channel = "2.3"
+
+# Error handling and logging
+thiserror = "2.0"
+tracing = "0.1"
+
+# Data structures
+smallvec = "1.13"
+hashbrown = "0.15"
+
+[dev-dependencies]
+tokio-test = "0.4"
+anyhow = "1.0"
+tracing-subscriber = "0.3"
+
+[[example]]
+name = "anvil_reorg_demo"
+path = "examples/anvil_reorg_demo.rs"
