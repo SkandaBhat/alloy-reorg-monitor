@@ -1,7 +1,9 @@
 use crate::{ChainEvent, Config, ControlMsg, Detector, ReorgError, Result};
 use alloy_network::Ethereum;
+use alloy_primitives::B256;
 use alloy_provider::Provider;
 use async_channel::{Receiver, Sender};
+use futures::StreamExt;
 use std::time::Duration;
 use tokio::time::interval;
 
@@ -59,13 +61,21 @@ impl ReorgMonitor {
         Ok(())
     }
 
-    /// Subscribe to new blocks via WebSocket
+    /// Subscribe to new blocks via WebSocket or watch blocks via polling
     async fn subscribe_blocks(&mut self) -> Result<()> {
-        // For v1, we just fall back to polling
-        // Real implementation would use provider.subscribe_blocks()
-        Err(ReorgError::Provider(
-            "Subscription not implemented in v1".to_string(),
-        ))
+        // For now, we'll use watch_blocks which works with all transports
+        // A future enhancement could detect WebSocket and use subscribe_blocks
+        tracing::info!("Using watch_blocks for block monitoring");
+        
+        let poller = self.provider.watch_blocks().await
+            .map_err(|e| ReorgError::Provider(format!("Failed to watch blocks: {}", e)))?;
+        
+        // watch_blocks returns Vec<B256>, so we need to flatten the stream
+        let stream = poller.into_stream().flat_map(|hashes| {
+            futures::stream::iter(hashes)
+        });
+        
+        self.process_block_stream(stream).await
     }
 
     /// Poll for new blocks via HTTP
@@ -404,5 +414,172 @@ impl ReorgMonitor {
 
             Ok(block_number)
         }
+    }
+    
+    /// Process a stream of block hashes (from subscription or watch)
+    async fn process_block_stream<S>(&mut self, mut stream: S) -> Result<()>
+    where
+        S: StreamExt<Item = B256> + Unpin + Send,
+    {
+        loop {
+            tokio::select! {
+                Some(block_hash) = stream.next() => {
+                    // Fetch the full block
+                    match self.provider.get_block_by_hash(block_hash).await {
+                        Ok(Some(block)) => {
+                            let block_number = block.header.number;
+                            
+                            // Check if parent exists in our tree
+                            if !self.detector.has_block(&block.header.parent_hash) && block_number > 0 {
+                                // We have a gap, need to fetch missing blocks
+                                self.handle_missing_parent(block).await?;
+                            } else {
+                                // Process through detector
+                                if let Some(event) = self.detector.observe(block)? {
+                                    match &event {
+                                        ChainEvent::Reorg(reorg) => {
+                                            tracing::info!(
+                                                "Reorg detected! Depth: {}, ancestor: {:?}",
+                                                reorg.depth,
+                                                reorg.ancestor
+                                            );
+                                        }
+                                        ChainEvent::Fork(fork) => {
+                                            tracing::info!(
+                                                "Fork detected! Competing blocks at height {}",
+                                                fork.competing_block.header.number
+                                            );
+                                        }
+                                        ChainEvent::NewBlock(new_block) => {
+                                            tracing::debug!(
+                                                "New block {} at height {} (extension: {})",
+                                                new_block.block.header.hash,
+                                                new_block.block.header.number,
+                                                new_block.is_tip_extension
+                                            );
+                                        }
+                                    }
+
+                                    // Send event
+                                    if let Err(_) = self.event_tx.send(event).await {
+                                        tracing::error!("Failed to send chain event - receiver dropped");
+                                        return Err(ReorgError::Channel);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            tracing::warn!("Block {} not found", block_hash);
+                        }
+                        Err(e) => {
+                            tracing::error!("Error fetching block {}: {}", block_hash, e);
+                        }
+                    }
+                }
+                
+                msg = self.control_rx.recv() => {
+                    match msg {
+                        Ok(ControlMsg::Shutdown) => {
+                            tracing::info!("Shutdown requested");
+                            return Ok(());
+                        }
+                        Err(_) => {
+                            tracing::error!("Control channel closed");
+                            return Err(ReorgError::Channel);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    /// Handle missing parent by fetching the chain
+    async fn handle_missing_parent(&mut self, latest_block: alloy_rpc_types::Block) -> Result<()> {
+        let block_number = latest_block.header.number;
+        
+        tracing::warn!(
+            "Parent {} of block {} not in tree. Fetching missing chain...",
+            latest_block.header.parent_hash,
+            block_number
+        );
+
+        // Reuse the existing logic from fetch_and_process_latest
+        let mut blocks_to_process = vec![latest_block];
+        let mut current_num = block_number;
+        
+        let fetch_start = std::time::Instant::now();
+        let min_block = block_number.saturating_sub(self.cfg.lookback);
+
+        while current_num > 0 && current_num > min_block {
+            current_num -= 1;
+            let block = self
+                .provider
+                .get_block_by_number(current_num.into())
+                .await
+                .map_err(|e| ReorgError::Provider(e.to_string()))?
+                .ok_or_else(|| {
+                    ReorgError::Provider(format!("Block {} not found", current_num))
+                })?;
+
+            let block_hash = block.header.hash;
+            let parent_hash = block.header.parent_hash;
+
+            blocks_to_process.push(block);
+
+            // Stop if we found a block we already have
+            if self.detector.has_block(&block_hash) {
+                tracing::info!("Found known block {} at height {}", block_hash, current_num);
+                break;
+            }
+
+            // Stop if we reached a block whose parent we have
+            if self.detector.has_block(&parent_hash) {
+                tracing::info!(
+                    "Found known parent {} at height {}",
+                    parent_hash,
+                    current_num - 1
+                );
+                break;
+            }
+        }
+        
+        // Handle fresh start if needed
+        let start_fresh = !blocks_to_process.is_empty() && 
+                         self.detector.tip_height() == 0 && 
+                         blocks_to_process.iter().all(|b| {
+                             !self.detector.has_block(&b.header.hash) && 
+                             !self.detector.has_block(&b.header.parent_hash)
+                         });
+        
+        if start_fresh {
+            tracing::warn!(
+                "Starting fresh from block {} due to large gap from genesis",
+                blocks_to_process.last().map(|b| b.header.number).unwrap_or(0)
+            );
+            
+            if let Some(oldest_block) = blocks_to_process.last() {
+                self.detector = Detector::new(oldest_block.clone(), self.cfg.lookback);
+                blocks_to_process.pop();
+            }
+        }
+
+        // Process blocks in forward order
+        blocks_to_process.reverse();
+        
+        for block in blocks_to_process {
+            if let Some(event) = self.detector.observe(block)? {
+                if let Err(_) = self.event_tx.send(event).await {
+                    tracing::error!("Failed to send chain event - receiver dropped");
+                    return Err(ReorgError::Channel);
+                }
+            }
+        }
+        
+        tracing::info!(
+            "Processed missing chain in {:?}",
+            fetch_start.elapsed()
+        );
+        
+        Ok(())
     }
 }
