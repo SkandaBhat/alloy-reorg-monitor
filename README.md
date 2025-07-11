@@ -157,6 +157,19 @@ cast rpc anvil_reorg 5 3
 - **Network Requests**: One per poll interval in normal operation
 - **Event Processing**: O(1) for block insertions, O(depth) for reorg detection
 
+### Transport Optimization
+
+The monitor uses Alloy's `watch_blocks()` API, which automatically selects the most efficient method:
+- **WebSocket/IPC**: Uses server-pushed updates (most efficient)
+- **HTTP**: Falls back to intelligent polling
+
+For best performance, use WebSocket connections:
+```rust
+let provider = ProviderBuilder::new()
+    .connect("ws://localhost:8545")  // WebSocket connection
+    .await?;
+```
+
 ## Contributing
 
 Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.

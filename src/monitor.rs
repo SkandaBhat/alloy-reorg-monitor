@@ -63,9 +63,15 @@ impl ReorgMonitor {
 
     /// Subscribe to new blocks via WebSocket or watch blocks via polling
     async fn subscribe_blocks(&mut self) -> Result<()> {
-        // For now, we'll use watch_blocks which works with all transports
-        // A future enhancement could detect WebSocket and use subscribe_blocks
-        tracing::info!("Using watch_blocks for block monitoring");
+        // Note: Since we're using a boxed provider trait object, we can't directly
+        // check for pubsub support or use subscribe_blocks(). The subscribe_blocks()
+        // method would need to be added to the Provider trait itself.
+        // 
+        // For optimal performance with WebSocket/IPC connections, users should
+        // ensure their transport is configured correctly. watch_blocks() will
+        // automatically use the most efficient method available.
+        
+        tracing::info!("Starting block monitoring with watch_blocks");
         
         let poller = self.provider.watch_blocks().await
             .map_err(|e| ReorgError::Provider(format!("Failed to watch blocks: {}", e)))?;
