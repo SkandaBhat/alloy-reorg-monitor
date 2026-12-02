@@ -139,7 +139,7 @@ When a gap is detected, the monitor will:
 3. Emit fork and reorg events once the chain is connected.
 
 A header at `head.number - lookback` is still inside the window.
-One header below that, with no stored ancestor, is `ReorgError::DeepReorg`.
+A stored header below that line, including genesis kept after pruning, is `ReorgError::DeepReorg`.
 The monitor emits `ChainEvent::DeepReorg` with the previous tip, the new head, and the lookback bound.
 It logs that error, reseeds the tree from the new head, and keeps running.
 A provider timeout is `ReorgError::Provider` and does not reseed.

@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 /// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
 /// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
 /// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
-/// | Parent walk reaches the lookback floor with no stored ancestor | [`DeepReorg`](Self::DeepReorg) |
+/// | Parent walk's stored ancestor is below the lookback floor | [`DeepReorg`](Self::DeepReorg) |
 /// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
