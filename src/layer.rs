@@ -14,19 +14,23 @@ pub struct ReorgLayer {
 
 impl ReorgLayer {
     pub fn new() -> Self {
-        Self { lookback: 256, channel_capacity: 64, gap_batch: 8 }
+        Self {
+            lookback: 256,
+            channel_capacity: 64,
+            gap_batch: 8,
+        }
     }
-    
+
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
     }
-    
+
     pub fn channel_capacity(mut self, capacity: usize) -> Self {
         self.channel_capacity = capacity;
         self
     }
-    
+
     pub fn gap_batch(mut self, batch: usize) -> Self {
         self.gap_batch = batch;
         self
@@ -40,18 +44,18 @@ impl Default for ReorgLayer {
 }
 
 #[derive(Clone)]
-struct ReorgCfg { 
-    lookback: usize, 
-    channel_capacity: usize, 
+struct ReorgCfg {
+    lookback: usize,
+    channel_capacity: usize,
     gap_batch: usize,
 }
 
 pub struct ReorgProvider<P, N: Network> {
-    inner:    P,
-    cfg:      ReorgCfg,
+    inner: P,
+    cfg: ReorgCfg,
     event_tx: OnceCell<EventSender>,
-    handle:   OnceCell<JoinHandle<()>>,
-    _pd:      PhantomData<N>,
+    handle: OnceCell<JoinHandle<()>>,
+    _pd: PhantomData<N>,
 }
 
 impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
@@ -83,7 +87,7 @@ where
                 gap_batch: self.gap_batch,
             },
             event_tx: OnceCell::new(),
-            handle:   OnceCell::new(),
+            handle: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -104,10 +108,12 @@ where
 
         self.handle.get_or_init(|| {
             let prov = self.inner.clone();
-            let cfg  = self.cfg.clone();
+            let cfg = self.cfg.clone();
             let tx_c = tx.clone();
             tokio::spawn(async move {
-                if let Err(e) = crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.gap_batch).await {
+                if let Err(e) =
+                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.gap_batch).await
+                {
                     tracing::error!("Reorg detector error: {}", e);
                 }
             })

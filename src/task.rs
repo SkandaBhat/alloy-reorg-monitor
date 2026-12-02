@@ -1,7 +1,10 @@
-use crate::{events::*, tree::{ForkArena, HeaderHash}};
-use alloy_network::{Network, BlockResponse};
-use alloy_provider::Provider;
+use crate::{
+    events::*,
+    tree::{ForkArena, HeaderHash},
+};
 use alloy_consensus::BlockHeader;
+use alloy_network::{BlockResponse, Network};
+use alloy_provider::Provider;
 use futures::{stream::FuturesUnordered, StreamExt};
 use std::collections::VecDeque;
 use thiserror::Error;
@@ -33,26 +36,26 @@ where
         .await
         .map_err(|e| DetectorError::Provider(e.to_string()))?
         .ok_or(DetectorError::NoGenesis)?;
-    
+
     // Convert to header
     let genesis_header = genesis.header().clone();
-    
+
     // Initialize arena
     let mut arena = ForkArena::new(genesis_header, lookback);
-    
+
     // Create block watcher
     let poller = provider
         .watch_blocks()
         .await
         .map_err(|e| DetectorError::WatchBlocks(e.to_string()))?;
-    
-    let mut stream = poller.into_stream().flat_map(|hashes| {
-        futures::stream::iter(hashes.into_iter())
-    });
-    
+
+    let mut stream = poller
+        .into_stream()
+        .flat_map(|hashes| futures::stream::iter(hashes.into_iter()));
+
     // Track pending gaps
     let mut pending_gaps = VecDeque::new();
-    
+
     // Main loop
     while let Some(block_hash) = stream.next().await {
         // Fetch the full block
@@ -67,49 +70,47 @@ where
                 continue;
             }
         };
-        
+
         // Convert to header
         let header = block.header().clone();
-        
+
         // Try to insert
         let (evt_opt, gaps) = arena.insert(header.clone());
-        
+
         // Send event if any
         if let Some(evt) = evt_opt {
             let _ = event_tx.send(evt);
         }
-        
+
         // Add new gaps to queue
         for gap in gaps {
             if !pending_gaps.contains(&gap) {
                 pending_gaps.push_back(gap);
             }
         }
-        
+
         // Process gaps in batches
         if !pending_gaps.is_empty() {
             let mut futs = FuturesUnordered::new();
-            
+
             // Take up to gap_batch items
             for _ in 0..gap_batch {
                 if let Some(hash) = pending_gaps.pop_front() {
                     let p = provider.clone();
-                    futs.push(async move {
-                        p.get_block_by_hash(hash).await.ok().flatten()
-                    });
+                    futs.push(async move { p.get_block_by_hash(hash).await.ok().flatten() });
                 }
             }
-            
+
             // Process results
             while let Some(block_opt) = futs.next().await {
                 if let Some(block) = block_opt {
                     let header = block.header().clone();
                     let (evt_opt, new_gaps) = arena.insert(header);
-                    
+
                     if let Some(evt) = evt_opt {
                         let _ = event_tx.send(evt);
                     }
-                    
+
                     // Add new gaps
                     for gap in new_gaps {
                         if !pending_gaps.contains(&gap) {
@@ -119,10 +120,10 @@ where
                 }
             }
         }
-        
+
         // Prune old blocks
         arena.prune();
     }
-    
+
     Ok(())
 }
