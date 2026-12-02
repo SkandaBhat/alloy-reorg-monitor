@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [ main, rewrite/layer ]
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -17,12 +24,13 @@ jobs:
   test:
     name: Test (${{ matrix.channel }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         channel: [msrv, stable]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Select toolchain
       id: rust
       run: |
@@ -34,25 +42,26 @@ jobs:
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "Using $version"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.rust.outputs.version }}
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Run tests
       run: cargo test --all-features
 
   fmt:
     name: Format
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
         components: rustfmt
@@ -62,6 +71,7 @@ jobs:
   clippy:
     name: Clippy (${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -71,36 +81,37 @@ jobs:
           - name: no default features
             flags: --no-default-features
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
         components: clippy
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Run clippy
       run: cargo clippy --all-targets ${{ matrix.flags }} -- -D warnings
 
   doc:
     name: Documentation
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Check documentation
       run: cargo doc --no-deps --all-features
       env:
@@ -109,37 +120,39 @@ jobs:
   example:
     name: Examples
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Build examples
       run: cargo build --examples
 
   anvil:
     name: Anvil
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
-    - uses: Swatinem/rust-cache@v2
-    - uses: foundry-rs/foundry-toolchain@v1
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
       with:
         version: v1.10.1
     - name: Run Anvil tests
@@ -152,12 +165,13 @@ jobs:
   public-api:
     name: Public API
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: nightly-2026-12-02
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Install cargo-public-api
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
       with:
@@ -169,15 +183,16 @@ jobs:
   supply-chain:
     name: Supply chain
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
     - name: Generate lockfile
@@ -187,18 +202,19 @@ jobs:
   package:
     name: Package
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Read rust-version
       id: msrv
       run: |
         version=$(sed -n 's/^rust-version *= *"\([^"]*\)".*/\1/p' Cargo.toml)
         test -n "$version"
         echo "version=$version" >> "$GITHUB_OUTPUT"
-    - uses: dtolnay/rust-toolchain@stable
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       with:
         toolchain: ${{ steps.msrv.outputs.version }}
-    - uses: Swatinem/rust-cache@v2
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
     - name: Check the packaged file list
       run: |
         cargo package --list > packaged.txt
@@ -207,6 +223,9 @@ jobs:
         grep -qx 'LICENSE-APACHE' packaged.txt
         grep -qx 'README.md' packaged.txt
         grep -qx 'CHANGELOG.md' packaged.txt
+        grep -qx 'examples/support/line.rs' packaged.txt
+        grep -qx 'examples/anvil_reorg_demo.rs' packaged.txt
+        grep -qx 'examples/watch_mainnet.rs' packaged.txt
         if grep -q '^docs/' packaged.txt; then
           echo "docs/ must not be packaged"
           exit 1
