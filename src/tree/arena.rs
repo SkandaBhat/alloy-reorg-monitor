@@ -109,6 +109,10 @@ where
         (event, SmallVec::new())
     }
 
+    pub(crate) fn observe_head(&mut self, header: H) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
+        self.insert(header)
+    }
+
     fn determine_event(&self, new_node_id: NodeId, parent_id: NodeId) -> Option<ChainEvent> {
         let new_node = &self.nodes[new_node_id as usize];
         let parent_node = &self.nodes[parent_id as usize];
