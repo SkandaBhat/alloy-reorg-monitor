@@ -5,6 +5,7 @@
 [![Documentation](https://docs.rs/alloy-reorg-monitor/badge.svg)](https://docs.rs/alloy-reorg-monitor)
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/SkandaBhat/alloy-reorg-monitor/blob/main/LICENSE-MIT)
 [![Apache licensed](https://img.shields.io/badge/license-Apache-blue.svg)](https://github.com/SkandaBhat/alloy-reorg-monitor/blob/main/LICENSE-APACHE)
+[![MSRV](https://img.shields.io/badge/MSRV-1.94.1-blue.svg)](https://github.com/SkandaBhat/alloy-reorg-monitor/blob/main/README.md#versions)
 
 `alloy-reorg-monitor` is an Alloy `ProviderLayer` that follows a provider's head and emits [`ChainEvent`] values.
 
