@@ -1,0 +1,66 @@
+pub mod alloy_reorg_monitor
+#[non_exhaustive] pub enum alloy_reorg_monitor::ChainEvent
+pub alloy_reorg_monitor::ChainEvent::Fork
+pub alloy_reorg_monitor::ChainEvent::Fork::competing: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::Fork::new: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::Fork::number: u64
+pub alloy_reorg_monitor::ChainEvent::NewBlock
+pub alloy_reorg_monitor::ChainEvent::NewBlock::hash: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::NewBlock::number: u64
+pub alloy_reorg_monitor::ChainEvent::Reorg
+pub alloy_reorg_monitor::ChainEvent::Reorg::depth: usize
+pub alloy_reorg_monitor::ChainEvent::Reorg::new_tip: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::Reorg::old_tip: alloy_primitives::aliases::B256
+impl core::clone::Clone for alloy_reorg_monitor::ChainEvent
+pub fn alloy_reorg_monitor::ChainEvent::clone(&self) -> Self
+impl core::fmt::Debug for alloy_reorg_monitor::ChainEvent
+pub fn alloy_reorg_monitor::ChainEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl serde_core::ser::Serialize for alloy_reorg_monitor::ChainEvent
+pub fn alloy_reorg_monitor::ChainEvent::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for alloy_reorg_monitor::ChainEvent
+pub fn alloy_reorg_monitor::ChainEvent::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+#[non_exhaustive] pub enum alloy_reorg_monitor::ReorgError
+pub alloy_reorg_monitor::ReorgError::NoGenesis
+pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)
+pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)
+impl core::error::Error for alloy_reorg_monitor::ReorgError
+pub fn alloy_reorg_monitor::ReorgError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for alloy_reorg_monitor::ReorgError
+pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for alloy_reorg_monitor::ReorgError
+pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer
+impl alloy_reorg_monitor::ReorgLayer
+pub fn alloy_reorg_monitor::ReorgLayer::channel_capacity(self, usize) -> Self
+pub fn alloy_reorg_monitor::ReorgLayer::gap_batch(self, usize) -> Self
+pub fn alloy_reorg_monitor::ReorgLayer::lookback(self, usize) -> Self
+pub fn alloy_reorg_monitor::ReorgLayer::new() -> Self
+impl core::clone::Clone for alloy_reorg_monitor::ReorgLayer
+pub fn alloy_reorg_monitor::ReorgLayer::clone(&self) -> Self
+impl core::default::Default for alloy_reorg_monitor::ReorgLayer
+pub fn alloy_reorg_monitor::ReorgLayer::default() -> Self
+impl core::fmt::Debug for alloy_reorg_monitor::ReorgLayer
+pub fn alloy_reorg_monitor::ReorgLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P, N> alloy_provider::builder::ProviderLayer<P, N> for alloy_reorg_monitor::ReorgLayer where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
+pub type alloy_reorg_monitor::ReorgLayer::Provider = alloy_reorg_monitor::ReorgProvider<P, N>
+pub fn alloy_reorg_monitor::ReorgLayer::layer(&self, P) -> Self::Provider
+pub struct alloy_reorg_monitor::ReorgProvider<P, N: alloy_network::Network>
+impl<P, N> alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> alloy_reorg_monitor::EventReceiver
+impl<P, N> alloy_provider::provider::trait::Provider<N> for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::root(&self) -> &alloy_provider::provider::root::RootProvider<N>
+impl<P, N> alloy_reorg_monitor::ReorgExt for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::subscribe_reorgs(&self) -> core::option::Option<alloy_reorg_monitor::EventReceiver>
+impl<P: core::clone::Clone, N: alloy_network::Network> core::clone::Clone for alloy_reorg_monitor::ReorgProvider<P, N>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::clone(&self) -> Self
+pub trait alloy_reorg_monitor::HeaderHash
+pub fn alloy_reorg_monitor::HeaderHash::hash(&self) -> alloy_primitives::aliases::B256
+impl alloy_reorg_monitor::HeaderHash for alloy_consensus::block::header::Header
+pub fn alloy_consensus::block::header::Header::hash(&self) -> alloy_primitives::aliases::B256
+impl alloy_reorg_monitor::HeaderHash for alloy_rpc_types_eth::block::Header
+pub fn alloy_rpc_types_eth::block::Header::hash(&self) -> alloy_primitives::aliases::B256
+pub trait alloy_reorg_monitor::ReorgExt
+pub fn alloy_reorg_monitor::ReorgExt::subscribe_reorgs(&self) -> core::option::Option<alloy_reorg_monitor::EventReceiver>
+impl<P, N> alloy_reorg_monitor::ReorgExt for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::subscribe_reorgs(&self) -> core::option::Option<alloy_reorg_monitor::EventReceiver>
+pub type alloy_reorg_monitor::EventReceiver = tokio::sync::broadcast::Receiver<alloy_reorg_monitor::ChainEvent>
