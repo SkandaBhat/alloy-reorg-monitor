@@ -138,8 +138,5 @@ pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 pub trait ReorgExt {
     /// Returns a receiver, or [`None`] when
     /// [`crate::ReorgProvider::spawn_reorg_monitor`] has not run on this value.
-    ///
-    /// A clone made before that call does not share the channel, so this returns [`None`].
-    /// A clone made after that call shares the channel.
     fn subscribe_reorgs(&self) -> Option<EventReceiver>;
 }

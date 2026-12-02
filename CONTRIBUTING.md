@@ -15,8 +15,9 @@ Thank you for your interest in contributing to Alloy Reorg Monitor! We welcome c
 
 ## Development Setup
 
+Install Rust 1.94.1 or newer. That version is the crate's `rust-version`.
+
 ```bash
-# Install Rust 1.94.1 or newer. That version is the crate's rust-version.
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone the repository

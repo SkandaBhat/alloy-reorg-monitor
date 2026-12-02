@@ -135,9 +135,6 @@ where
     /// Starts the detector on the first call on this value and returns a receiver.
     /// Later calls on this value return another receiver for the same detector.
     ///
-    /// A clone does not share the running task. Calling this method on a clone starts another detector.
-    /// When the clone was taken after the first call, both detectors send on the same channel.
-    ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
     /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
     /// Alloy's WebSocket transport reconnects and resubscribes while its retries last.
