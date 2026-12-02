@@ -29,15 +29,16 @@ pub enum ReorgError {
     /// The block subscription ended after the transport stopped reconnecting.
     ///
     /// The detector emits [`crate::ChainEvent::FeedEnded`] and stops.
-    /// It does not call `watch_blocks`. The same client cannot serve another request.
+    /// It does not call `watch_blocks`. Requests on that client fail after the pubsub service stops.
     #[error("block subscription ended")]
     FeedEnded,
 
     /// The parent walk reached the lookback window without a stored ancestor.
     ///
     /// The window floor is `number.saturating_sub(lookback as u64)`.
-    /// A header at that height is inside the window, including when the floor is zero.
-    /// One header below it is outside the window.
+    /// The walk fetches a header at that height, including when the floor is zero.
+    /// It connects when that header's parent is stored.
+    /// It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent.
     ///
     /// The detector logs this error, emits [`crate::ChainEvent::DeepReorg`], and reseeds the tree from `head`.
     /// Monitoring continues. `ancestor` and the two chains are not known, so this is not [`crate::ChainEvent::Reorg`].

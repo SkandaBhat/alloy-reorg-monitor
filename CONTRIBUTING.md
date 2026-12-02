@@ -41,9 +41,9 @@ cargo test --all-features
 
 ## Testing
 
-### Unit Tests
+### Tests
 
-Run unit tests with:
+Run tests with:
 
 ```bash
 cargo test --all-features

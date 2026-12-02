@@ -14,8 +14,8 @@ use tokio::sync::broadcast;
 /// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
 /// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
 /// | Shared parent was pruned, and the retained headers still name it | [`Reorg`](Self::Reorg), and `ancestor` is that parent hash |
-/// | Parent walk reaches the lookback floor with no stored ancestor | [`DeepReorg`](Self::DeepReorg) |
-/// | Block subscription ends after transport reconnect retries fail | [`FeedEnded`](Self::FeedEnded) |
+/// | Parent walk finds no stored ancestor inside the lookback bound | [`DeepReorg`](Self::DeepReorg) |
+/// | Block subscription ends after the transport stops reconnecting | [`FeedEnded`](Self::FeedEnded) |
 /// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
@@ -95,16 +95,16 @@ pub enum ChainEvent {
         /// Empty when the new tip is `ancestor`.
         new_chain: Vec<B256>,
     },
-    /// The parent walk reached the lookback floor without a stored ancestor.
+    /// The parent walk reached the lookback bound without a stored ancestor.
     ///
     /// The detector replaced the tree with `new_tip` and kept running.
     /// `old_tip` is the canonical tip from before that replacement.
     /// The floor is `number.saturating_sub(lookback as u64)`.
-    /// A header at that height is inside the window. One header below it is outside.
+    /// The walk fetches a header at that height and connects when its parent is stored.
+    /// It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent.
     ///
     /// The same failure is [`crate::ReorgError::DeepReorg`], which the detector logs.
     /// `ancestor` and the two chains are not known, so this is not [`Self::Reorg`].
-    /// A running monitor emits this after pruning drops the shared ancestor and the walk stops inside the window.
     /// The next header that extends `new_tip` emits [`NewBlock`](Self::NewBlock).
     DeepReorg {
         /// Canonical tip before the tree was replaced.
@@ -120,8 +120,9 @@ pub enum ChainEvent {
     ///
     /// Alloy's WebSocket transport reconnects and sends `eth_subscribe` again
     /// while retries remain. This event is emitted when that stream ends.
-    /// The stream ends after those retries fail. The detector does not call
-    /// `watch_blocks`. The same client cannot serve another request.
+    /// The stream ends when those retries are exhausted, or when a non-retryable
+    /// transport error aborts them. The detector does not call `watch_blocks`.
+    /// Requests on that client fail after the pubsub service stops.
     /// [`crate::ReorgProvider::shutdown`] aborts the task and does not emit this event.
     FeedEnded,
 }

@@ -33,6 +33,8 @@ The `serde` feature adds `Serialize` and `Deserialize` for [`ChainEvent`].
 
 Keep the [`ReorgProvider`] from `ReorgLayer::layer` alive for as long as you want events. Dropping it, or calling [`ReorgProvider::shutdown`], stops the detector.
 
+`ProviderBuilder::new()` installs the recommended fillers. `ProviderBuilder::layer` places those fillers outside this layer, so `connect` returns a value without `spawn_reorg_monitor`. Apply `ReorgLayer::layer` after `connect`.
+
 [`ChainEvent`] and [`ReorgError`] are `non_exhaustive`. Keep a wildcard arm.
 
 `FeedEnded` means the subscription task has stopped. Break out of the loop. The provider still holds the sender, so a later `recv` waits.
@@ -102,8 +104,8 @@ Seeing the current tip again emits nothing. Seeing any other stored hash emits n
 | Tip moves to another branch, including a shorter or same-height head | `Reorg` |
 | Provider head is an ancestor of the tip | `Reorg`, and `new_chain` is empty |
 | Shared parent was pruned, and the retained headers still name it | `Reorg` |
-| Parent walk hits the lookback floor with no stored ancestor | `DeepReorg` |
-| Block subscription ends after reconnect retries fail | `FeedEnded` |
+| Parent walk finds no stored ancestor inside the lookback bound | `DeepReorg` |
+| Block subscription ends after the transport stops reconnecting | `FeedEnded` |
 
 A header that only extends a side branch, with no canonical sibling, emits nothing.
 
@@ -125,9 +127,9 @@ After a [`ChainEvent::Reorg`] or a [`ChainEvent::DeepReorg`], the next header th
 
 ### DeepReorg
 
-When the head's parent is not stored, the detector walks parent hashes with `get_block_by_hash` and inserts those headers oldest-first. Each parent hash comes from the previous header, so the walk is serial. It stops at a stored parent, or after `lookback` missing parents.
+When the head's parent is not stored, the detector walks parent hashes with `get_block_by_hash` and inserts those headers oldest-first. Each parent hash comes from the previous header, so the walk is serial. The walk stops when it finds a stored parent.
 
-The floor is `number.saturating_sub(lookback)`. A header at that height is inside the window. One header below it, with no stored ancestor, is [`ReorgError::DeepReorg`]. The task logs that error, emits [`ChainEvent::DeepReorg`], replaces the tree with the new head, and keeps running. `old_tip` is the tip from before that replacement. `new_tip` and `number` describe the provider head. `lookback` is the configured bound. `ancestor` and the two chains are not known, so this is not [`ChainEvent::Reorg`].
+The floor is `number.saturating_sub(lookback)`. The walk fetches a header at that height and connects when its parent is stored. It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent. The task logs [`ReorgError::DeepReorg`], emits [`ChainEvent::DeepReorg`], replaces the tree with the new head, and keeps running. `old_tip` is the tip from before that replacement. `new_tip` and `number` describe the provider head. `lookback` is the configured bound. `ancestor` and the two chains are not known, so this is not [`ChainEvent::Reorg`].
 
 A provider error during the walk, including a timeout or a missing parent, is [`ReorgError::Provider`]. The tree is left as it was. The detector does not reseed.
 
@@ -135,7 +137,7 @@ A provider error during the walk, including a timeout or a missing parent, is [`
 
 ### FeedEnded
 
-[`ChainEvent::FeedEnded`] means the `subscribe_blocks` stream ended and the detector stopped. It does not call `watch_blocks` on that client. The same client cannot serve another request.
+[`ChainEvent::FeedEnded`] means the `subscribe_blocks` stream ended and the detector stopped. It does not call `watch_blocks` on that client. Requests on that client fail after the pubsub service stops.
 
 [`ReorgProvider::shutdown`], and dropping the provider that started the detector, abort the task. That stop does not emit `FeedEnded`, and it does not start polling.
 
@@ -159,7 +161,7 @@ Request timeouts are set on the Alloy provider. This layer has no timeout settin
 
 `lookback` is how many headers to keep behind the tip. The default is 256. Headers older than that are dropped. Genesis is kept. A `Reorg` lists only headers the tree still holds.
 
-`channel_capacity` is the broadcast buffer. The default is 64. Tokio's `broadcast::channel` panics if the capacity is 0 or above `usize::MAX / 2`. A receiver that falls behind by more than the capacity gets `RecvError::Lagged`, then continues with later events.
+`channel_capacity` is the broadcast buffer. The default is 64. Tokio's `broadcast::channel` panics if the capacity is 0 or above `usize::MAX / 2`. If a receiver falls more than `capacity` messages behind, `recv` returns `RecvError::Lagged`. The next `recv` returns a later event. The quick start loop stops on that error.
 
 `poll_interval` is the `watch_blocks` period. The default is one second. It does not apply to a live `subscribe_blocks` subscription.
 
@@ -180,9 +182,9 @@ Ethereum header types implement [`HeaderHash`]. Implement that trait for a custo
 
 Alloy's [`Provider::watch_canonical_blocks_from`](https://docs.rs/alloy-provider/2.7.0/alloy_provider/trait.Provider.html#method.watch_canonical_blocks_from) has been on `Provider` since alloy 2.2. This crate depends on alloy 2.7. The behavior below is `alloy-provider` 2.7.0.
 
-That method wraps `watch_blocks_from`. The inner stream fetches `eth_getBlockByNumber` in height order, starting at the block number you pass. When it is caught up, it polls the head tag. The default tag is `latest`. You can pass `finalized` or another tag. It does not call `subscribe_blocks`. It does not yield two blocks at the same height. If the head number drops below the next height, the stream waits and polls again. It does not report a shorter head by itself.
+That method wraps `watch_blocks_from`. The inner stream fetches `eth_getBlockByNumber` in height order, starting at the block number you pass. When it is caught up, it polls the head tag. The default tag is `latest`. You can pass `finalized` or another tag. It does not call `subscribe_blocks`. The inner stream does not yield two blocks at the same height. If the head number drops below the next height, the stream waits and polls again. It does not report a shorter head by itself.
 
-`.canonical()` checks parent hashes against a retained buffer. The default `max_reorg_depth` is 64. A value of 0 is clamped to 1. On a reorg inside that buffer, the stream yields `CanonicalEvent::Removed` for each rolled-back block, newest first, then `CanonicalEvent::Added` for the new segment. You can request transaction hashes or full transaction bodies. When a reorg empties the buffer, the stream yields `Removed` for the blocks it still held, then the transport error `Deep reorg detected; no canonical history retained`, and then it ends. It does not reseed.
+`.canonical()` checks parent hashes against a retained buffer. The default `max_reorg_depth` is 64. A value of 0 is clamped to 1. On a reorg inside that buffer, the stream yields `CanonicalEvent::Removed` for each rolled-back block, newest first, then `CanonicalEvent::Added` for the new segment. You can request transaction hashes or full transaction bodies. When a reorg empties the buffer, the stream yields `Removed` for the blocks it still held, then the transport error `Deep reorg detected; no canonical history retained.`, and then it ends. It does not reseed.
 
 Use `watch_canonical_blocks_from` when you want the canonical chain from a chosen height, the block body on each event, and `Removed` plus `Added` for a reorg inside the buffer. A reorg past the buffer is a failed stream. Following `finalized` is a `block_tag` on that builder. This crate has no finality tag.
 
@@ -194,7 +196,7 @@ Alloy's `watch_canonical_logs_from` is the log stream with the same kind of cano
 
 The `rust-version` field is 1.94.1. That is the minimum supported Rust version, and it is the `rust-version` of `alloy-provider` 2.7.0.
 
-`Cargo.toml` requires `alloy-provider`, `alloy-network`, `alloy-transport`, `alloy-rpc-types`, and `alloy-consensus` at version `2.7`. Cargo treats that as `>=2.7.0, <3.0.0`. This crate is written against the 2.7.0 sources. `alloy-primitives` is `1.7`, because alloy 2.7 still depends on the 1.x primitives line.
+`Cargo.toml` requires `alloy-provider`, `alloy-network`, `alloy-transport`, `alloy-rpc-types`, and `alloy-consensus` at version `2.7`. Cargo treats that as `>=2.7.0, <3.0.0`. This crate is written against the 2.7.0 sources. `alloy-primitives` is `1.7`. `alloy-provider` 2.7.0 depends on `alloy-primitives` 1.6, which stays on the 1.x line.
 
 An alloy 2.x bump that does not change a public type of this crate is a `Cargo.toml` edit and a changelog entry. A bump that changes a public type, and any move to alloy 3, is a breaking release. Before 1.0, semantic versioning records that break as a new minor version. The minimum supported Rust version changes when alloy's `rust-version` changes. That move is a changelog entry too.
 
@@ -212,7 +214,7 @@ Timeouts and reconnect limits are configured on the Alloy provider and its conne
 
 ## Tests
 
-`cargo test --all-features` runs the unit tests and the documentation tests.
+`cargo test --all-features` runs the library tests, the Anvil feed tests, and the documentation tests.
 
 `tests/anvil_feed.rs` checks HTTP and WebSocket feeds against Anvil. A test returns immediately when `anvil` is not on `PATH`. Set `ANVIL_REQUIRED` when a missing binary should fail the run. CI does that.
 
