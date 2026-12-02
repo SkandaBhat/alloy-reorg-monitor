@@ -15,6 +15,7 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(50);
 const WAIT: Duration = Duration::from_secs(8);
+const OBSERVE_BLOCK: Duration = Duration::from_secs(2);
 
 struct Anvil {
     child: Child,
@@ -23,8 +24,32 @@ struct Anvil {
 
 impl Drop for Anvil {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        stop_child(&mut self.child);
+    }
+}
+
+fn stop_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+struct StopChild(Option<Child>);
+
+impl Drop for StopChild {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            stop_child(child);
+        }
+    }
+}
+
+impl StopChild {
+    fn child(&mut self) -> &mut Child {
+        self.0.as_mut().expect("anvil child")
+    }
+
+    fn release(mut self) -> Child {
+        self.0.take().expect("anvil child")
     }
 }
 
@@ -44,12 +69,21 @@ fn require_anvil() {
 }
 
 fn spawn_anvil() -> anyhow::Result<Anvil> {
-    let mut child = Command::new("anvil")
+    let child = Command::new("anvil")
         .args(["--host", "127.0.0.1", "--port", "0"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .context("failed to start anvil")?;
+    let mut child = StopChild(Some(child));
+    let port = listen_port(child.child())?;
+    Ok(Anvil {
+        child: child.release(),
+        port,
+    })
+}
+
+fn listen_port(child: &mut Child) -> anyhow::Result<u16> {
     let stdout = child.stdout.take().context("anvil stdout was missing")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -63,10 +97,8 @@ fn spawn_anvil() -> anyhow::Result<Anvil> {
             }
         }
     });
-    let port = rx
-        .recv_timeout(Duration::from_secs(10))
-        .context("anvil did not listen on 127.0.0.1. Check that the anvil binary runs.")?;
-    Ok(Anvil { child, port })
+    rx.recv_timeout(Duration::from_secs(10))
+        .context("anvil did not listen on 127.0.0.1. Check that the anvil binary runs.")
 }
 
 async fn mine(provider: &impl Provider<Ethereum>, blocks: u64) -> anyhow::Result<()> {
@@ -131,7 +163,7 @@ async fn wait_new_block(
             .context("eth_blockNumber")?;
         mine(provider, 1).await?;
         let target = before + 1;
-        let slice = remaining.min(POLL * 8);
+        let slice = remaining.min(OBSERVE_BLOCK);
         let started = tokio::time::Instant::now();
         while started.elapsed() < slice {
             let left = slice.saturating_sub(started.elapsed());
