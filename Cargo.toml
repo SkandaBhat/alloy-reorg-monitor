@@ -44,7 +44,7 @@ tracing-subscriber = "0.3"
 alloy-provider = { version = "2.7", default-features = false, features = ["reqwest"] }
 alloy-rpc-client = { version = "2.7", default-features = false }
 tower = "0.5"
-tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 
 [features]
 default = ["ws"]
