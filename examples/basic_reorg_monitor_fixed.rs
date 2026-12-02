@@ -1,5 +1,5 @@
 use alloy_provider::{ProviderBuilder, ProviderLayer};
-use alloy_reorgs::{ChainEvent, ReorgLayer};
+use alloy_reorg_monitor::{ChainEvent, ReorgLayer};
 use anyhow::Result;
 
 #[tokio::main]
