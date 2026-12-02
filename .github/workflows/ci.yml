@@ -64,3 +64,18 @@ jobs:
     - uses: Swatinem/rust-cache@v2
     - name: Build examples
       run: cargo build --examples
+
+  anvil:
+    name: Anvil
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@1.94.1
+    - uses: Swatinem/rust-cache@v2
+    - uses: foundry-rs/foundry-toolchain@v1
+      with:
+        version: v1.10.1
+    - name: Run Anvil tests
+      run: cargo test --all-features --test anvil_feed
+      env:
+        ANVIL_REQUIRED: "1"
