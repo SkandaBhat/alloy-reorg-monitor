@@ -5,28 +5,40 @@ use once_cell::sync::OnceCell;
 use std::marker::PhantomData;
 use tokio::task::JoinHandle;
 
+/// Settings for the reorg detector layered onto an Alloy provider.
 #[derive(Debug, Clone)]
 pub struct ReorgLayer {
+    /// Number of headers kept behind the best tip.
     pub lookback: usize,
+    /// Capacity of the [`ChainEvent`] broadcast channel.
     pub channel_capacity: usize,
+    /// How many missing parent headers to fetch at once.
     pub gap_batch: usize,
 }
 
 impl ReorgLayer {
+    /// Returns a layer that keeps 256 headers, buffers 64 events, and fetches 8 parents at a time.
     pub fn new() -> Self {
-        Self { lookback: 256, channel_capacity: 64, gap_batch: 8 }
+        Self {
+            lookback: 256,
+            channel_capacity: 64,
+            gap_batch: 8,
+        }
     }
-    
+
+    /// Keeps `lookback` headers behind the best tip.
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
     }
-    
+
+    /// Sets the [`ChainEvent`] broadcast channel capacity to `capacity`.
     pub fn channel_capacity(mut self, capacity: usize) -> Self {
         self.channel_capacity = capacity;
         self
     }
-    
+
+    /// Fetches up to `batch` missing parents at a time.
     pub fn gap_batch(mut self, batch: usize) -> Self {
         self.gap_batch = batch;
         self
@@ -40,18 +52,22 @@ impl Default for ReorgLayer {
 }
 
 #[derive(Clone)]
-struct ReorgCfg { 
-    lookback: usize, 
-    channel_capacity: usize, 
+struct ReorgCfg {
+    lookback: usize,
+    channel_capacity: usize,
     gap_batch: usize,
 }
 
+/// Alloy provider that can run the reorg detector.
+///
+/// [`Self::spawn_reorg_monitor`] starts the detector on the first call.
+/// [`ReorgExt::subscribe_reorgs`] attaches another receiver after that.
 pub struct ReorgProvider<P, N: Network> {
-    inner:    P,
-    cfg:      ReorgCfg,
+    inner: P,
+    cfg: ReorgCfg,
     event_tx: OnceCell<EventSender>,
-    handle:   OnceCell<JoinHandle<()>>,
-    _pd:      PhantomData<N>,
+    handle: OnceCell<JoinHandle<()>>,
+    _pd: PhantomData<N>,
 }
 
 impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
@@ -83,7 +99,7 @@ where
                 gap_batch: self.gap_batch,
             },
             event_tx: OnceCell::new(),
-            handle:   OnceCell::new(),
+            handle: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -104,10 +120,12 @@ where
 
         self.handle.get_or_init(|| {
             let prov = self.inner.clone();
-            let cfg  = self.cfg.clone();
+            let cfg = self.cfg.clone();
             let tx_c = tx.clone();
             tokio::spawn(async move {
-                if let Err(e) = crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.gap_batch).await {
+                if let Err(e) =
+                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.gap_batch).await
+                {
                     tracing::error!("Reorg detector error: {}", e);
                 }
             })

@@ -1,11 +1,15 @@
-//! # alloy-reorgs
-//! Tower `ProviderLayer` that emits **structured fork events** for any Alloy provider.
+//! # alloy-reorg-monitor
+//!
+//! Tower provider layer that emits [`ChainEvent`] values for a new header whose parent is already known.
 
-mod layer;
+#![warn(missing_docs)]
+#![forbid(unsafe_code)]
+
 mod events;
+mod layer;
 mod task;
 mod tree;
 
-pub use layer::{ReorgLayer, ReorgProvider};
 pub use events::{ChainEvent, ReorgExt};
+pub use layer::{ReorgLayer, ReorgProvider};
 pub use tree::HeaderHash;
