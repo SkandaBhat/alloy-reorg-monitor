@@ -4,10 +4,8 @@ use anyhow::Result;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Initialize logging
     tracing_subscriber::fmt::init();
 
-    // Get RPC URL from command line or use default
     let rpc = std::env::args().nth(1).unwrap_or_else(|| {
         eprintln!("Usage: {} <RPC_URL>", std::env::args().next().unwrap());
         eprintln!("Using default: http://localhost:8545");
@@ -16,18 +14,15 @@ async fn main() -> Result<()> {
 
     println!("Connecting to: {}", rpc);
 
-    // Build provider with reorg detection layer
     let base_provider = ProviderBuilder::new().connect(&rpc).await?;
 
     let layer = ReorgLayer::new();
     let provider = layer.layer(base_provider);
 
-    // Spawn the reorg monitor
     let mut events = provider.spawn_reorg_monitor();
 
     println!("Monitoring for reorgs...");
 
-    // Process events
     while let Ok(event) = events.recv().await {
         match event {
             ChainEvent::NewBlock { hash, number } => {

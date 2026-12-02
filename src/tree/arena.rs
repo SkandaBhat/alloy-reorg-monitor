@@ -71,23 +71,19 @@ where
         let block_number = header.number();
         let parent_hash = header.parent_hash();
 
-        // Check if we already have this block
         if self.index.contains_key(&block_hash) {
             return (None, SmallVec::new());
         }
 
-        // Check if parent exists
         let parent_id = match self.index.get(&parent_hash) {
             Some(&id) => id,
             None => {
-                // Parent not found, return it as missing
                 let mut missing = SmallVec::new();
                 missing.push(parent_hash);
                 return (None, missing);
             }
         };
 
-        // Create new node
         let node_id = self.nodes.len() as NodeId;
         let node = Node {
             header: header.clone(),
@@ -95,17 +91,13 @@ where
             children: SmallVec::new(),
         };
 
-        // Add to arena
         self.nodes.push(node);
         self.index.insert(block_hash, node_id);
 
-        // Update parent's children
         self.nodes[parent_id as usize].children.push(node_id);
 
-        // Determine event type
         let event = self.determine_event(node_id, parent_id);
 
-        // Update best tip if needed
         let current_best_height = self.nodes[self.best_tip as usize].header.number();
         if block_number > current_best_height
             || (block_number == current_best_height
@@ -121,9 +113,7 @@ where
         let new_node = &self.nodes[new_node_id as usize];
         let parent_node = &self.nodes[parent_id as usize];
 
-        // Check if parent has multiple children (fork detection)
         if parent_node.children.len() > 1 {
-            // Find the competing block
             let competing_id = parent_node
                 .children
                 .iter()
@@ -132,16 +122,13 @@ where
                 .unwrap();
             let competing_node = &self.nodes[competing_id as usize];
 
-            // Check if this creates a reorg
             if self.is_canonical(competing_id) && !self.is_canonical(new_node_id) {
-                // The new block creates an alternative chain
                 return Some(ChainEvent::Fork {
                     new: new_node.header.hash(),
                     competing: competing_node.header.hash(),
                     number: new_node.header.number(),
                 });
             } else if !self.is_canonical(competing_id) && self.is_canonical(new_node_id) {
-                // The new block causes a reorganization
                 let (old_chain, new_chain) = self.get_reorg_chains(competing_id, new_node_id);
                 let depth = old_chain.len().max(new_chain.len());
 
@@ -153,7 +140,6 @@ where
             }
         }
 
-        // Regular new block
         Some(ChainEvent::NewBlock {
             hash: new_node.header.hash(),
             number: new_node.header.number(),
@@ -180,7 +166,6 @@ where
         let mut old_current = old_tip;
         let mut new_current = new_tip;
 
-        // Build chains up to common ancestor
         loop {
             let old_height = self.nodes[old_current as usize].header.number();
             let new_height = self.nodes[new_current as usize].header.number();
@@ -200,9 +185,8 @@ where
                     break;
                 }
             } else {
-                // Same height
                 if old_current == new_current {
-                    break; // Found common ancestor
+                    break;
                 }
                 old_chain.push(old_current);
                 new_chain.push(new_current);
@@ -230,16 +214,14 @@ where
 
         let best_height = self.nodes[self.best_tip as usize].header.number();
         if best_height <= self.lookback as u64 {
-            return; // Not enough blocks to prune
+            return;
         }
 
         let prune_height = best_height - self.lookback as u64;
 
-        // Find all nodes that should be kept (canonical chain + lookback window)
         let mut keep_nodes = HashMap::new();
         let mut current = self.best_tip;
 
-        // Walk back from best tip, keeping nodes within lookback window
         loop {
             let node = &self.nodes[current as usize];
             if node.header.number() >= prune_height {
@@ -266,7 +248,6 @@ where
         // Always keep genesis
         keep_nodes.insert(0, true);
 
-        // Build new nodes vector and update indices
         let mut new_nodes = Vec::with_capacity(keep_nodes.len());
         let mut old_to_new = HashMap::new();
         let mut new_index = HashMap::new();
@@ -280,7 +261,6 @@ where
             }
         }
 
-        // Update parent and children references
         for node in &mut new_nodes {
             if let Some(parent_id) = node.parent {
                 node.parent = old_to_new.get(&parent_id).copied();
@@ -293,10 +273,8 @@ where
                 .collect();
         }
 
-        // Update best tip
         self.best_tip = old_to_new[&self.best_tip];
 
-        // Replace with pruned data
         self.nodes = new_nodes;
         self.index = new_index;
     }
