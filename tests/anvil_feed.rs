@@ -247,6 +247,11 @@ async fn assert_gap_fill<P>(
     for number in [1, 2, 3, 4] {
         assert!(numbers.contains(&number), "{numbers:?}");
     }
+    let seen = recorded(&methods);
+    assert!(
+        has_method(&seen, "eth_getBlockByHash"),
+        "missing parents were not fetched: {seen:?}"
+    );
 }
 
 async fn assert_shutdown<P>(
