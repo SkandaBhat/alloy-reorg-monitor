@@ -46,6 +46,7 @@ async fn main() -> Result<()> {
                 println!("  Old tip: {}", old_tip);
                 println!("  New tip: {}", new_tip);
             }
+            _ => {}
         }
     }
 

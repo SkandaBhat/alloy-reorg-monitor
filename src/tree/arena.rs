@@ -8,9 +8,9 @@ pub(crate) type NodeId = u32;
 
 #[derive(Clone)]
 pub(crate) struct Node<H> {
-    pub header: H,
-    pub parent: Option<NodeId>,
-    pub children: SmallVec<[NodeId; 4]>,
+    pub(crate) header: H,
+    pub(crate) parent: Option<NodeId>,
+    pub(crate) children: SmallVec<[NodeId; 4]>,
 }
 
 pub(crate) struct ForkArena<H> {
@@ -43,7 +43,7 @@ impl<H> ForkArena<H>
 where
     H: Clone + BlockHeader + HeaderHash,
 {
-    pub fn new(genesis: H, lookback: usize) -> Self {
+    pub(crate) fn new(genesis: H, lookback: usize) -> Self {
         let genesis_hash = genesis.hash();
         let genesis_node = Node {
             header: genesis,
@@ -66,7 +66,7 @@ where
     }
 
     /// Insert header; returns (event_if_any, list_of_missing_parents)
-    pub fn insert(&mut self, header: H) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
+    pub(crate) fn insert(&mut self, header: H) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
         let block_hash = header.hash();
         let block_number = header.number();
         let parent_hash = header.parent_hash();
@@ -207,7 +207,7 @@ where
     }
 
     /// Remove branches deeper than `best_tip.number - lookback`.
-    pub fn prune(&mut self) {
+    pub(crate) fn prune(&mut self) {
         if self.nodes.is_empty() {
             return;
         }

@@ -1,0 +1,29 @@
+//! Diff the public API listing with nightly rustdoc JSON.
+//!
+//! ```text
+//! cargo +nightly public-api -ss --all-features --color never | diff -u tests/public-api.txt -
+//! ```
+//!
+//! `-ss` omits blanket impls and auto traits.
+
+const PUBLIC_API: &str = include_str!("public-api.txt");
+
+#[test]
+fn listing_names_the_root_items() {
+    for item in [
+        "#[non_exhaustive] pub enum alloy_reorg_monitor::ChainEvent",
+        "#[non_exhaustive] pub enum alloy_reorg_monitor::ReorgError",
+        "#[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer",
+        "pub type alloy_reorg_monitor::EventReceiver",
+        "pub trait alloy_reorg_monitor::HeaderHash",
+        "pub trait alloy_reorg_monitor::ReorgExt",
+        "pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)",
+        "pub alloy_reorg_monitor::ReorgError::NoGenesis",
+        "pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)",
+    ] {
+        assert!(
+            PUBLIC_API.contains(item),
+            "public API listing does not contain {item}"
+        );
+    }
+}

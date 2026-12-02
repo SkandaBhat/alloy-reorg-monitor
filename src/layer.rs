@@ -6,14 +6,29 @@ use std::marker::PhantomData;
 use tokio::task::JoinHandle;
 
 /// Settings for the reorg detector layered onto an Alloy provider.
+///
+/// Build one with [`Self::new`] and the setters. A new setting can be added later without a breaking change.
+///
+/// # Examples
+///
+/// ```
+/// use alloy_reorg_monitor::ReorgLayer;
+///
+/// let layer = ReorgLayer::new()
+///     .lookback(128)
+///     .channel_capacity(32)
+///     .gap_batch(4);
+/// let _ = layer;
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ReorgLayer {
     /// Number of headers kept behind the best tip.
-    pub lookback: usize,
+    lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
-    pub channel_capacity: usize,
+    channel_capacity: usize,
     /// How many missing parent headers to fetch at once.
-    pub gap_batch: usize,
+    gap_batch: usize,
 }
 
 impl ReorgLayer {
@@ -156,5 +171,34 @@ where
     #[inline(always)]
     fn root(&self) -> &RootProvider<N> {
         self.inner.root()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ReorgLayer;
+
+    #[test]
+    fn new_stores_the_defaults() {
+        let layer = ReorgLayer::new();
+        assert_eq!(layer.lookback, 256);
+        assert_eq!(layer.channel_capacity, 64);
+        assert_eq!(layer.gap_batch, 8);
+
+        let default = ReorgLayer::default();
+        assert_eq!(default.lookback, 256);
+        assert_eq!(default.channel_capacity, 64);
+        assert_eq!(default.gap_batch, 8);
+    }
+
+    #[test]
+    fn setters_store_the_values_passed_in() {
+        let layer = ReorgLayer::new()
+            .lookback(11)
+            .channel_capacity(22)
+            .gap_batch(33);
+        assert_eq!(layer.lookback, 11);
+        assert_eq!(layer.channel_capacity, 22);
+        assert_eq!(layer.gap_batch, 33);
     }
 }
