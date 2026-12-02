@@ -265,10 +265,18 @@ jobs:
       run: |
         if [ "$EVENT_NAME" = "pull_request" ]; then
           range="${BASE_SHA}..${HEAD_SHA}"
-        elif [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+        elif [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
           range="$SHA"
         else
-          range="${BEFORE_SHA}..${SHA}"
+          if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BEFORE_SHA" || true
+          fi
+          if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            range="${BEFORE_SHA}..${SHA}"
+          else
+            echo "pre-push commit ${BEFORE_SHA} is not available; scanning ${SHA} history"
+            range="$SHA"
+          fi
         fi
         left="${range%%..*}"
         right="${range##*..}"
