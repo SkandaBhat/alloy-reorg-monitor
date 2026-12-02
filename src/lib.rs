@@ -1,5 +1,9 @@
-//! # alloy-reorgs
-//! Tower `ProviderLayer` that emits **structured fork events** for any Alloy provider.
+//! # alloy-reorg-monitor
+//!
+//! Tower provider layer that emits [`ChainEvent`] values for new blocks, forks, and reorgs.
+
+#![warn(missing_docs)]
+#![forbid(unsafe_code)]
 
 mod events;
 mod layer;

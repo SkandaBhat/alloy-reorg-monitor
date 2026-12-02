@@ -5,14 +5,19 @@ use once_cell::sync::OnceCell;
 use std::marker::PhantomData;
 use tokio::task::JoinHandle;
 
+/// Settings for the reorg detector layered onto an Alloy provider.
 #[derive(Debug, Clone)]
 pub struct ReorgLayer {
+    /// Number of headers kept behind the best tip.
     pub lookback: usize,
+    /// Capacity of the [`ChainEvent`] broadcast channel.
     pub channel_capacity: usize,
+    /// How many missing parent headers to fetch at once.
     pub gap_batch: usize,
 }
 
 impl ReorgLayer {
+    /// Returns a layer that keeps 256 headers, buffers 64 events, and fetches 8 parents at a time.
     pub fn new() -> Self {
         Self {
             lookback: 256,
@@ -21,16 +26,19 @@ impl ReorgLayer {
         }
     }
 
+    /// Keeps `lookback` headers behind the best tip.
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
     }
 
+    /// Sets the [`ChainEvent`] broadcast channel capacity to `capacity`.
     pub fn channel_capacity(mut self, capacity: usize) -> Self {
         self.channel_capacity = capacity;
         self
     }
 
+    /// Fetches up to `batch` missing parents at a time.
     pub fn gap_batch(mut self, batch: usize) -> Self {
         self.gap_batch = batch;
         self
@@ -50,6 +58,10 @@ struct ReorgCfg {
     gap_batch: usize,
 }
 
+/// Alloy provider that can run the reorg detector.
+///
+/// [`Self::spawn_reorg_monitor`] starts the detector on the first call.
+/// [`ReorgExt::subscribe_reorgs`] attaches another receiver after that.
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,

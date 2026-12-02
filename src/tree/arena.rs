@@ -20,8 +20,9 @@ pub(crate) struct ForkArena<H> {
     lookback: usize,
 }
 
-/// Trait for getting hash from header types
+/// Block hash for a header.
 pub trait HeaderHash {
+    /// Returns this header's block hash.
     fn hash(&self) -> B256;
 }
 
