@@ -5,11 +5,11 @@ use tokio::sync::broadcast;
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChainEvent {
-    /// A block extended the current best chain.
+    /// Inserted block that was not reported as a [`Self::Fork`] or [`Self::Reorg`].
     NewBlock {
-        /// Hash of the new block.
+        /// Hash of the inserted block.
         hash: B256,
-        /// Height of the new block.
+        /// Height of the inserted block.
         number: u64,
     },
     /// A block shares its parent with another block at the same height.
@@ -21,13 +21,13 @@ pub enum ChainEvent {
         /// Height of both competing blocks.
         number: u64,
     },
-    /// A new branch replaced the previous best tip.
+    /// Inserted block is canonical and a sibling is not.
     Reorg {
         /// Longer of the two branches, counted in blocks and excluding the common ancestor.
         depth: usize,
-        /// Hash of the previous best tip.
+        /// Hash of the competing sibling.
         old_tip: B256,
-        /// Hash of the new best tip.
+        /// Hash of the inserted block.
         new_tip: B256,
     },
 }

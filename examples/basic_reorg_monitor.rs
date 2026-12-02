@@ -19,7 +19,6 @@ async fn main() -> Result<()> {
     // Build provider with reorg detection layer
     let base_provider = ProviderBuilder::new().connect(&rpc).await?;
 
-    // Wrap with ReorgLayer
     let layer = ReorgLayer::new();
     let provider = layer.layer(base_provider);
 
