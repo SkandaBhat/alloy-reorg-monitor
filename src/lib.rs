@@ -1,6 +1,6 @@
 //! # alloy-reorg-monitor
 //!
-//! Tower provider layer that emits [`ChainEvent`] values for new blocks, forks, and reorgs.
+//! Tower provider layer that emits [`ChainEvent`] values for a new header whose parent is already known.
 
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]

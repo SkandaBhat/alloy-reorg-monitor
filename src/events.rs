@@ -12,16 +12,19 @@ pub enum ChainEvent {
         /// Height of the inserted block.
         number: u64,
     },
-    /// A block shares its parent with another block at the same height.
+    /// The parent's first other child is canonical, and this header is not.
     Fork {
         /// Hash of the newly inserted block.
         new: B256,
-        /// Hash of the block it competes with.
+        /// Hash of that other child.
         competing: B256,
-        /// Height of both competing blocks.
+        /// Height of the newly inserted block.
         number: u64,
     },
-    /// Inserted block is canonical and a sibling is not.
+    /// The inserted header was already canonical and its first other sibling was not.
+    ///
+    /// The arena checks that condition before it moves the best tip.
+    /// The inserted header is not canonical yet, so this variant is not returned.
     Reorg {
         /// Longer of the two branches, counted in blocks and excluding the common ancestor.
         depth: usize,
@@ -37,6 +40,6 @@ pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 
 /// Obtain an event stream **only after** `spawn_reorg_monitor` is called.
 pub trait ReorgExt {
-    /// Returns a receiver for detector events, or [`None`] if the detector is not running.
+    /// Returns a receiver for detector events, or [`None`] if the detector has not been started.
     fn subscribe_reorgs(&self) -> Option<EventReceiver>;
 }
