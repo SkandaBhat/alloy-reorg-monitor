@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Depend on alloy 2.7. `alloy-primitives` stays on 1.7 because alloy 2.7 still requires `^1.6`.
+- Set the minimum supported Rust version to 1.94.1.
+- Remove direct dependencies that the crate does not call.
+
 ## [0.1.0] - 2025-01-10
 
 ### Added
