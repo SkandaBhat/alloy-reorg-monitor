@@ -3,7 +3,9 @@ use alloy_json_rpc::{RequestPacket, ResponsePacket};
 use alloy_network::{Ethereum, Network, TransactionBuilder};
 use alloy_primitives::{B256, U256, U64};
 use alloy_provider::{Provider, ProviderBuilder, ProviderLayer};
-use alloy_reorg_monitor::{ChainEvent, EventReceiver, HeaderHash, ReorgLayer, ReorgProvider};
+use alloy_reorg_monitor::{
+    ChainEvent, EventReceiver, HeaderHash, ReorgExt, ReorgLayer, ReorgProvider,
+};
 use alloy_rpc_client::ClientBuilder;
 use alloy_rpc_types::TransactionRequest;
 use alloy_transport::{TransportError, TransportFut};
@@ -184,6 +186,13 @@ fn recorded(methods: &MethodLog) -> Vec<String> {
 
 fn has_method(methods: &[String], name: &str) -> bool {
     methods.iter().any(|method| method == name)
+}
+
+fn count_method(methods: &[String], name: &str) -> usize {
+    methods
+        .iter()
+        .filter(|method| method.as_str() == name)
+        .count()
 }
 
 async fn wait_for_method(methods: &MethodLog, name: &str) {
@@ -923,6 +932,153 @@ async fn ws_head_past_lookback_reseeds_and_continues() {
     let (provider, methods) = connect!(&url("ws", anvil.port), 2);
     let control = control_provider(anvil.port).await;
     assert_past_lookback(provider, methods, &control, true, 2).await;
+}
+
+#[tokio::test]
+async fn http_clones_share_one_block_filter() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let early = provider.clone();
+    let mut events = provider.spawn_reorg_monitor();
+    assert!(
+        early.subscribe_reorgs().is_some(),
+        "a clone made before spawn did not see the channel"
+    );
+    let mut early_events = early.spawn_reorg_monitor();
+    let late = provider.clone();
+    let mut late_events = late.spawn_reorg_monitor();
+
+    wait_for_method(&methods, "eth_newBlockFilter").await;
+    tokio::time::sleep(POLL * 3).await;
+    let seen = recorded(&methods);
+    assert_eq!(
+        count_method(&seen, "eth_newBlockFilter"),
+        1,
+        "clones started more than one detector: {seen:?}"
+    );
+
+    mine(&provider, 1).await;
+    assert_eq!(new_block_numbers(&mut events, 1).await, vec![1]);
+    assert_eq!(new_block_numbers(&mut early_events, 1).await, vec![1]);
+    assert_eq!(new_block_numbers(&mut late_events, 1).await, vec![1]);
+
+    let duplicate = timeout(POLL * 3, async {
+        loop {
+            if let ChainEvent::NewBlock { .. } = events.recv().await.expect("event channel") {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        duplicate.is_err(),
+        "one mined block produced a second NewBlock"
+    );
+}
+
+#[tokio::test]
+async fn http_shutdown_on_a_clone_stops_polling() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let endpoint = url("http", anvil.port);
+    let (provider, methods) = connect!(&endpoint);
+    let clone = provider.clone();
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, "eth_newBlockFilter").await;
+    mine(&provider, 1).await;
+    assert_eq!(new_block_numbers(&mut events, 1).await, vec![1]);
+
+    clone.shutdown();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let snapshot = recorded(&methods);
+    while events.try_recv().is_ok() {}
+
+    mine_unrecorded(&endpoint, 2).await;
+    tokio::time::sleep(POLL * 3).await;
+    assert_eq!(recorded(&methods), snapshot);
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn http_detector_runs_until_the_last_clone_drops() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let endpoint = url("http", anvil.port);
+    let (provider, methods) = connect!(&endpoint);
+    let kept = provider.clone();
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, "eth_newBlockFilter").await;
+
+    drop(provider);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = recorded(&methods).len();
+    tokio::time::sleep(POLL * 4).await;
+    let after_one_drop = recorded(&methods);
+    assert!(
+        after_one_drop.len() > before,
+        "detector stopped while a clone was still alive: {after_one_drop:?}"
+    );
+
+    mine(&kept, 1).await;
+    assert_eq!(new_block_numbers(&mut events, 1).await, vec![1]);
+
+    drop(kept);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let snapshot = recorded(&methods);
+    mine_unrecorded(&endpoint, 2).await;
+    tokio::time::sleep(POLL * 3).await;
+    assert_eq!(
+        recorded(&methods),
+        snapshot,
+        "detector kept calling the provider after the last clone dropped"
+    );
+}
+
+#[tokio::test]
+async fn http_send_transaction_fills_nonce_gas_and_chain_id() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let accounts = provider.get_accounts().await.expect("eth_accounts");
+    let request = TransactionRequest::default()
+        .with_from(accounts[0])
+        .with_to(accounts[1])
+        .with_value(U256::from(1));
+    let receipt = provider
+        .send_transaction(request)
+        .await
+        .expect("send_transaction")
+        .get_receipt()
+        .await
+        .expect("receipt");
+    assert!(receipt.status());
+
+    let seen = recorded(&methods);
+    assert!(
+        has_method(&seen, "eth_chainId"),
+        "chain id filler did not run: {seen:?}"
+    );
+    assert!(
+        has_method(&seen, "eth_getTransactionCount"),
+        "nonce filler did not run: {seen:?}"
+    );
+    assert!(
+        has_method(&seen, "eth_estimateGas"),
+        "gas filler did not run: {seen:?}"
+    );
+    assert!(
+        has_method(&seen, "eth_sendTransaction") || has_method(&seen, "eth_sendRawTransaction"),
+        "transaction was not submitted: {seen:?}"
+    );
 }
 
 #[cfg(feature = "ws")]
