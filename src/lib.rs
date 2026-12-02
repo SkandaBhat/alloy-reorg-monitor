@@ -7,6 +7,8 @@
 //! A sibling that does not become the tip emits [`ChainEvent::Fork`].
 //! A head on another branch emits [`ChainEvent::Reorg`], including a head that is shorter or the same height.
 //! A head on an ancestor of the tip emits [`ChainEvent::Reorg`] with an empty new chain.
+//! After pruning drops the shared parent, that reorg still names the parent's hash.
+//! The two chains list only headers the tree still holds.
 //! Seeing the current tip again emits nothing.
 //! Seeing any other stored hash emits nothing, unless that report is the provider head.
 //!
