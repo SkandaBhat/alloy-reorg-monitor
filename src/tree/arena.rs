@@ -83,6 +83,10 @@ where
         self.index.contains_key(&hash)
     }
 
+    pub(crate) fn canonical_tip(&self) -> B256 {
+        self.nodes[self.best_tip as usize].header.hash()
+    }
+
     fn observe(&mut self, header: H, as_head: bool) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
         let block_hash = header.hash();
 

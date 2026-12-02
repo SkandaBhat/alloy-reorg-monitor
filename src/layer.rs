@@ -16,8 +16,7 @@ use tokio::task::JoinHandle;
 ///
 /// let layer = ReorgLayer::new()
 ///     .lookback(128)
-///     .channel_capacity(32)
-///     .gap_batch(4);
+///     .channel_capacity(32);
 /// let _ = layer;
 /// ```
 #[derive(Debug, Clone)]
@@ -27,17 +26,14 @@ pub struct ReorgLayer {
     lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
-    /// `0` skips parent fetches. A positive value does not cap the lookback walk.
-    gap_batch: usize,
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 headers, buffers 64 events, and sets `gap_batch` to 8.
+    /// Returns a layer that keeps 256 headers and buffers 64 events.
     pub fn new() -> Self {
         Self {
             lookback: 256,
             channel_capacity: 64,
-            gap_batch: 8,
         }
     }
 
@@ -52,12 +48,6 @@ impl ReorgLayer {
         self.channel_capacity = capacity;
         self
     }
-
-    /// `0` fetches no parents. A positive value does not shorten the lookback walk, because each parent hash comes from the previous header.
-    pub fn gap_batch(mut self, batch: usize) -> Self {
-        self.gap_batch = batch;
-        self
-    }
 }
 
 impl Default for ReorgLayer {
@@ -70,7 +60,6 @@ impl Default for ReorgLayer {
 struct ReorgCfg {
     lookback: usize,
     channel_capacity: usize,
-    gap_batch: usize,
 }
 
 /// Alloy provider that can run the reorg detector.
@@ -111,7 +100,6 @@ where
             cfg: ReorgCfg {
                 lookback: self.lookback,
                 channel_capacity: self.channel_capacity,
-                gap_batch: self.gap_batch,
             },
             event_tx: OnceCell::new(),
             handle: OnceCell::new(),
@@ -138,9 +126,7 @@ where
             let cfg = self.cfg.clone();
             let tx_c = tx.clone();
             tokio::spawn(async move {
-                if let Err(e) =
-                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.gap_batch).await
-                {
+                if let Err(e) = crate::task::run_detector(prov, tx_c, cfg.lookback).await {
                     tracing::error!("Reorg detector error: {}", e);
                 }
             })
@@ -183,22 +169,16 @@ mod tests {
         let layer = ReorgLayer::new();
         assert_eq!(layer.lookback, 256);
         assert_eq!(layer.channel_capacity, 64);
-        assert_eq!(layer.gap_batch, 8);
 
         let default = ReorgLayer::default();
         assert_eq!(default.lookback, 256);
         assert_eq!(default.channel_capacity, 64);
-        assert_eq!(default.gap_batch, 8);
     }
 
     #[test]
     fn setters_store_the_values_passed_in() {
-        let layer = ReorgLayer::new()
-            .lookback(11)
-            .channel_capacity(22)
-            .gap_batch(33);
+        let layer = ReorgLayer::new().lookback(11).channel_capacity(22);
         assert_eq!(layer.lookback, 11);
         assert_eq!(layer.channel_capacity, 22);
-        assert_eq!(layer.gap_batch, 33);
     }
 }

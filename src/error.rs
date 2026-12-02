@@ -6,7 +6,7 @@ use thiserror::Error;
 ///
 /// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this with `tracing` and does not return it.
 /// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], and [`Self::WatchBlocks`] stop the detector.
-/// [`Self::DeepReorg`] is logged, the tree is reseeded from that head, and the detector keeps running.
+/// [`Self::DeepReorg`] is logged, [`crate::ChainEvent::DeepReorg`] is emitted, the tree is reseeded from that head, and the detector keeps running.
 /// A new variant can be added without a breaking change.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -32,8 +32,8 @@ pub enum ReorgError {
     /// A header at that height is inside the window, including when the floor is zero.
     /// One header below it is outside the window.
     ///
-    /// The detector logs this error and reseeds the tree from `head`.
-    /// Monitoring continues. This is not a [`crate::ChainEvent`], because `ancestor` and the two chains are not known.
+    /// The detector logs this error, emits [`crate::ChainEvent::DeepReorg`], and reseeds the tree from `head`.
+    /// Monitoring continues. `ancestor` and the two chains are not known, so this is not [`crate::ChainEvent::Reorg`].
     #[error("reorg of block {number} ({head}) is deeper than the lookback window of {lookback}")]
     DeepReorg {
         /// Provider head that could not be connected to a stored ancestor.

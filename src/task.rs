@@ -15,7 +15,6 @@ pub(crate) async fn run_detector<P, N>(
     provider: P,
     event_tx: EventSender,
     lookback: usize,
-    gap_batch: usize,
 ) -> Result<(), ReorgError>
 where
     P: Provider<N> + Clone + Send + 'static,
@@ -56,13 +55,14 @@ where
         };
 
         let header = block.header().clone();
-        match gap::connect(&mut arena, header, &headers, lookback, gap_batch).await {
+        match gap::connect(&mut arena, header, &headers, lookback).await {
             Ok(GapOutcome::Connected { events }) => {
                 for event in events {
                     let _ = event_tx.send(event);
                 }
             }
-            Ok(GapOutcome::Reseeded { error }) => {
+            Ok(GapOutcome::Reseeded { error, event }) => {
+                let _ = event_tx.send(event);
                 tracing::error!("{error}");
             }
             Err(error) => {

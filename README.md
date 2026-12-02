@@ -134,13 +134,14 @@ The monitor automatically handles chain gaps when:
 - Resuming after downtime
 
 When a gap is detected, the monitor will:
-1. Walk parent hashes with `get_block_by_hash`, fetching at most `lookback` missing parents. The walk is serial. `gap_batch` of zero fetches nothing
-2. Insert those parents oldest-first
-3. Emit fork and reorg events once the chain is connected
+1. Walk parent hashes with `get_block_by_hash`, fetching at most `lookback` missing parents. The walk is serial.
+2. Insert those parents oldest-first.
+3. Emit fork and reorg events once the chain is connected.
 
 A header at `head.number - lookback` is still inside the window.
 One header below that, with no stored ancestor, is `ReorgError::DeepReorg`.
-The monitor logs that error, reseeds the tree from the new head, and keeps running.
+The monitor emits `ChainEvent::DeepReorg` with the previous tip, the new head, and the lookback bound.
+It logs that error, reseeds the tree from the new head, and keeps running.
 A provider timeout is `ReorgError::Provider` and does not reseed.
 
 ## Testing with Anvil

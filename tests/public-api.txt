@@ -1,5 +1,10 @@
 pub mod alloy_reorg_monitor
 #[non_exhaustive] pub enum alloy_reorg_monitor::ChainEvent
+pub alloy_reorg_monitor::ChainEvent::DeepReorg
+pub alloy_reorg_monitor::ChainEvent::DeepReorg::lookback: usize
+pub alloy_reorg_monitor::ChainEvent::DeepReorg::new_tip: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::DeepReorg::number: u64
+pub alloy_reorg_monitor::ChainEvent::DeepReorg::old_tip: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::Fork
 pub alloy_reorg_monitor::ChainEvent::Fork::competing: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::Fork::new: alloy_primitives::aliases::B256
@@ -39,7 +44,6 @@ pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>
 #[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer
 impl alloy_reorg_monitor::ReorgLayer
 pub fn alloy_reorg_monitor::ReorgLayer::channel_capacity(self, usize) -> Self
-pub fn alloy_reorg_monitor::ReorgLayer::gap_batch(self, usize) -> Self
 pub fn alloy_reorg_monitor::ReorgLayer::lookback(self, usize) -> Self
 pub fn alloy_reorg_monitor::ReorgLayer::new() -> Self
 impl core::clone::Clone for alloy_reorg_monitor::ReorgLayer

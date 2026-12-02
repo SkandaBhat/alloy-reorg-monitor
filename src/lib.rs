@@ -14,10 +14,9 @@
 //! `get_block_by_hash` and inserts those headers oldest-first.
 //! The walk stops at a stored parent, or after `lookback` missing parents.
 //! Each parent hash comes from the previous header, so the requests are serial.
-//! A `gap_batch` of zero fetches nothing. A positive value does not shorten the walk.
 //! A header at `head.number.saturating_sub(lookback)` is inside that window.
 //! One header below it, with no stored ancestor, is [`ReorgError::DeepReorg`].
-//! The monitor logs that error, reseeds the tree from the head, and keeps running.
+//! The monitor logs that error, emits [`ChainEvent::DeepReorg`], reseeds the tree from the head, and keeps running.
 //! A provider timeout during the walk is [`ReorgError::Provider`]. The tree is left unchanged.
 //!
 //! Build a [`ReorgLayer`], apply it to an Alloy provider, and call

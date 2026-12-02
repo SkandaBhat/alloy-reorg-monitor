@@ -8,10 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `ReorgError::DeepReorg` when a parent walk reaches the lookback window without a stored ancestor. The detector logs it, reseeds from that head, and keeps monitoring. This is not a `ChainEvent`.
+- `ReorgError::DeepReorg` when a parent walk reaches the lookback window without a stored ancestor. The detector logs it, reseeds from that head, and keeps monitoring.
+- `ChainEvent::DeepReorg` for that head. It carries the previous canonical tip, the new head, and the lookback bound.
 
 ### Changed
-- A missing parent is filled by walking `get_block_by_hash` back to a stored block, then inserting those headers oldest-first. The walk is serial. `lookback` caps it. `gap_batch` of zero fetches nothing, and a positive value does not shorten the walk.
+- A missing parent is filled by walking `get_block_by_hash` back to a stored block, then inserting those headers oldest-first. The walk is serial. `lookback` caps it.
 - `ReorgError::Provider` covers a failed parent fetch, including a request timeout. The tree is left unchanged. The display text no longer says the failure was genesis.
 
 ### Fixed
@@ -24,10 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Depend on alloy 2.7. `alloy-primitives` stays on 1.7 because alloy 2.7 still requires `^1.6`.
 - Set the minimum supported Rust version to 1.94.1.
 - Remove direct dependencies that the crate does not call.
-- `ReorgLayer` fields are private. Set them with `lookback`, `channel_capacity`, and `gap_batch`.
+- `ReorgLayer` fields are private. Set them with `lookback` and `channel_capacity`.
 - `ChainEvent` and `ReorgError` are `non_exhaustive`.
 - Detector failures are `ReorgError` values. Provider failures keep `alloy_transport::TransportError`.
 - `EventReceiver` is re-exported from the crate root.
+
+### Removed
+- `ReorgLayer::gap_batch`. Each parent hash comes from the previous header, so the walk cannot batch. Zero skipped the walk and reseeded.
 
 ## [0.1.0] - 2025-01-10
 

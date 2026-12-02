@@ -47,6 +47,16 @@ async fn main() -> Result<()> {
                 println!("  Old tip: {}", old_tip);
                 println!("  New tip: {}", new_tip);
             }
+            ChainEvent::DeepReorg {
+                old_tip,
+                new_tip,
+                number,
+                lookback,
+            } => {
+                println!("DEEP REORG at #{} beyond lookback {}", number, lookback);
+                println!("  Old tip: {}", old_tip);
+                println!("  New tip: {}", new_tip);
+            }
             _ => {}
         }
     }

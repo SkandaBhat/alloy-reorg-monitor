@@ -13,12 +13,10 @@ use tokio::sync::broadcast;
 /// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
 /// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
 /// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
+/// | Parent walk reaches the lookback floor with no stored ancestor | [`DeepReorg`](Self::DeepReorg) |
 /// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
-///
-/// A provider head whose parent walk does not reach a stored block inside the lookback window emits nothing here.
-/// That failure is [`crate::ReorgError::DeepReorg`]. The detector logs it and reseeds from the head.
 ///
 /// Match with a wildcard arm. A new variant can be added without a breaking change.
 ///
@@ -36,6 +34,7 @@ use tokio::sync::broadcast;
 ///     ChainEvent::NewBlock { number, .. } => assert_eq!(number, 1),
 ///     ChainEvent::Fork { .. } => {}
 ///     ChainEvent::Reorg { .. } => {}
+///     ChainEvent::DeepReorg { .. } => {}
 ///     _ => {}
 /// }
 /// ```
@@ -79,6 +78,25 @@ pub enum ChainEvent {
         ///
         /// Empty when the new tip is `ancestor`.
         new_chain: Vec<B256>,
+    },
+    /// The parent walk reached the lookback floor without a stored ancestor.
+    ///
+    /// The detector replaced the tree with `new_tip` and kept running.
+    /// `old_tip` is the canonical tip from before that replacement.
+    /// The floor is `number.saturating_sub(lookback as u64)`.
+    /// A header at that height is inside the window. One header below it is outside.
+    ///
+    /// The same failure is [`crate::ReorgError::DeepReorg`], which the detector logs.
+    /// `ancestor` and the two chains are not known, so this is not [`Self::Reorg`].
+    DeepReorg {
+        /// Canonical tip before the tree was replaced.
+        old_tip: B256,
+        /// Provider head that replaced the tree.
+        new_tip: B256,
+        /// Height of `new_tip`.
+        number: u64,
+        /// Missing parents the walk may fetch, and the number of headers kept behind a tip.
+        lookback: usize,
     },
 }
 

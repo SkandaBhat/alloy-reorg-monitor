@@ -20,8 +20,13 @@ pub(crate) trait ParentSource {
 
 #[derive(Debug)]
 pub(crate) enum GapOutcome {
-    Connected { events: Vec<ChainEvent> },
-    Reseeded { error: ReorgError },
+    Connected {
+        events: Vec<ChainEvent>,
+    },
+    Reseeded {
+        error: ReorgError,
+        event: ChainEvent,
+    },
 }
 
 pub(crate) async fn connect<S>(
@@ -29,7 +34,6 @@ pub(crate) async fn connect<S>(
     head: S::Header,
     source: &S,
     lookback: usize,
-    gap_batch: usize,
 ) -> Result<GapOutcome, ReorgError>
 where
     S: ParentSource,
@@ -40,7 +44,7 @@ where
             events: event.into_iter().collect(),
         });
     }
-    if lookback == 0 || gap_batch == 0 {
+    if lookback == 0 {
         return Ok(reseed(arena, head, lookback));
     }
 
@@ -106,13 +110,22 @@ fn reseed<H>(arena: &mut ForkArena<H>, head: H, lookback: usize) -> GapOutcome
 where
     H: Clone + BlockHeader + HeaderHash,
 {
+    let old_tip = arena.canonical_tip();
+    let new_tip = head.hash();
+    let number = head.number();
     let error = ReorgError::DeepReorg {
-        head: head.hash(),
-        number: head.number(),
+        head: new_tip,
+        number,
+        lookback,
+    };
+    let event = ChainEvent::DeepReorg {
+        old_tip,
+        new_tip,
+        number,
         lookback,
     };
     *arena = ForkArena::new(head, lookback);
-    GapOutcome::Reseeded { error }
+    GapOutcome::Reseeded { error, event }
 }
 
 pub(crate) struct ProviderHeaders<P, N> {
@@ -258,7 +271,7 @@ mod tests {
     fn events_of(outcome: GapOutcome) -> Vec<ChainEvent> {
         match outcome {
             GapOutcome::Connected { events } => events,
-            GapOutcome::Reseeded { error } => panic!("expected connected chain, got {error}"),
+            GapOutcome::Reseeded { error, .. } => panic!("expected connected chain, got {error}"),
         }
     }
 
@@ -311,7 +324,7 @@ mod tests {
         }
     }
 
-    fn assert_deep(outcome: GapOutcome, head: &Header, lookback: usize) {
+    fn assert_deep(outcome: GapOutcome, old_tip: B256, head: &Header, lookback: usize) {
         match outcome {
             GapOutcome::Reseeded {
                 error:
@@ -320,10 +333,21 @@ mod tests {
                         number,
                         lookback: got_lookback,
                     },
+                event:
+                    ChainEvent::DeepReorg {
+                        old_tip: got_old,
+                        new_tip,
+                        number: event_number,
+                        lookback: event_lookback,
+                    },
             } => {
                 assert_eq!(got, head.hash_slow());
                 assert_eq!(number, head.number());
                 assert_eq!(got_lookback, lookback);
+                assert_eq!(got_old, old_tip);
+                assert_eq!(new_tip, head.hash_slow());
+                assert_eq!(event_number, head.number());
+                assert_eq!(event_lookback, lookback);
             }
             other => panic!("expected DeepReorg, got {other:?}"),
         }
@@ -344,7 +368,7 @@ mod tests {
         let head = line(&parent, &[14]).pop().expect("head");
         let source = MapSource::new([]);
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8, 4)
+            connect(&mut arena, head.clone(), &source, 8)
                 .await
                 .expect("provider ok"),
         );
@@ -363,7 +387,7 @@ mod tests {
         let head = blocks[2].clone();
         let source = MapSource::new([]);
         let events = events_of(
-            connect(&mut arena, head, &source, 8, 4)
+            connect(&mut arena, head, &source, 8)
                 .await
                 .expect("provider ok"),
         );
@@ -379,7 +403,7 @@ mod tests {
         let head = line(&missing[0], &[15]).pop().expect("head");
         let source = MapSource::new(missing.clone());
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8, 1)
+            connect(&mut arena, head.clone(), &source, 8)
                 .await
                 .expect("provider ok"),
         );
@@ -397,7 +421,7 @@ mod tests {
         let head = line(&missing[2], &[17]).pop().expect("head");
         let source = MapSource::new(missing.clone());
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8, 1)
+            connect(&mut arena, head.clone(), &source, 8)
                 .await
                 .expect("provider ok"),
         );
@@ -423,7 +447,7 @@ mod tests {
         let head = line(&side[1], &[23]).pop().expect("head");
         let source = MapSource::new(side.clone());
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8, 1)
+            connect(&mut arena, head.clone(), &source, 8)
                 .await
                 .expect("provider ok"),
         );
@@ -450,7 +474,7 @@ mod tests {
         assert_eq!(head.number(), 13);
         let source = MapSource::new(side.clone());
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 3, 1)
+            connect(&mut arena, head.clone(), &source, 3)
                 .await
                 .expect("provider ok"),
         );
@@ -473,7 +497,7 @@ mod tests {
         assert_eq!(head.number() - 3, root.number());
         let source = MapSource::new(side.clone());
         let events = events_of(
-            connect(&mut arena, head.clone(), &source, 3, 1)
+            connect(&mut arena, head.clone(), &source, 3)
                 .await
                 .expect("provider ok"),
         );
@@ -498,7 +522,7 @@ mod tests {
 
     #[tokio::test]
     async fn reorg_beyond_the_window_reseeds_from_the_head() {
-        let (mut arena, _root, _blocks) = canonical(3);
+        let (mut arena, _root, blocks) = canonical(3);
         let outside = tagged(9, B256::from([0x22; 32]), 9);
         let side = line(&outside, &[20, 21, 22]);
         let head = line(&side[2], &[23]).pop().expect("head");
@@ -507,10 +531,10 @@ mod tests {
         let mut known = side.clone();
         known.push(outside.clone());
         let source = MapSource::new(known);
-        let outcome = connect(&mut arena, head.clone(), &source, 3, 2)
+        let outcome = connect(&mut arena, head.clone(), &source, 3)
             .await
             .expect("provider ok");
-        assert_deep(outcome, &head, 3);
+        assert_deep(outcome, blocks[2].hash_slow(), &head, 3);
         assert_eq!(
             source.fetched(),
             vec![
@@ -526,7 +550,7 @@ mod tests {
         );
 
         let again = events_of(
-            connect(&mut arena, head.clone(), &MapSource::new([]), 3, 2)
+            connect(&mut arena, head.clone(), &MapSource::new([]), 3)
                 .await
                 .expect("provider ok"),
         );
@@ -535,7 +559,7 @@ mod tests {
         let extension = line(&head, &[24]).pop().expect("extension");
         let source = MapSource::new([]);
         let events = events_of(
-            connect(&mut arena, extension.clone(), &source, 3, 2)
+            connect(&mut arena, extension.clone(), &source, 3)
                 .await
                 .expect("provider ok"),
         );
@@ -550,14 +574,14 @@ mod tests {
         let tip = &blocks[2];
         let missing = line(tip, &[14]);
         let head = line(&missing[0], &[15]).pop().expect("head");
-        let error = connect(&mut arena, head, &FailingSource, 8, 4)
+        let error = connect(&mut arena, head, &FailingSource, 8)
             .await
             .expect_err("timeout");
         assert!(matches!(error, ReorgError::Provider(_)));
 
         let next = line(tip, &[30]).pop().expect("next");
         let events = events_of(
-            connect(&mut arena, next.clone(), &FailingSource, 8, 4)
+            connect(&mut arena, next.clone(), &FailingSource, 8)
                 .await
                 .expect("parent is stored"),
         );
@@ -571,14 +595,14 @@ mod tests {
         let tip = &blocks[2];
         let missing = line(tip, &[14]);
         let head = line(&missing[0], &[15]).pop().expect("head");
-        let error = connect(&mut arena, head, &EmptySource, 8, 4)
+        let error = connect(&mut arena, head, &EmptySource, 8)
             .await
             .expect_err("missing block");
         assert!(matches!(error, ReorgError::Provider(_)));
 
         let next = line(tip, &[31]).pop().expect("next");
         let events = events_of(
-            connect(&mut arena, next.clone(), &EmptySource, 8, 4)
+            connect(&mut arena, next.clone(), &EmptySource, 8)
                 .await
                 .expect("parent is stored"),
         );
@@ -592,30 +616,18 @@ mod tests {
         let tip = &blocks[2];
         let missing = line(tip, &[14]);
         let head = line(&missing[0], &[15]).pop().expect("head");
-        let outcome = connect(&mut arena, head.clone(), &FailingSource, 0, 4)
+        let outcome = connect(&mut arena, head.clone(), &FailingSource, 0)
             .await
             .expect("no fetch");
-        assert_deep(outcome, &head, 0);
+        assert_deep(outcome, blocks[2].hash_slow(), &head, 0);
 
         let extension = line(&head, &[16]).pop().expect("extension");
         let events = events_of(
-            connect(&mut arena, extension.clone(), &FailingSource, 0, 4)
+            connect(&mut arena, extension.clone(), &FailingSource, 0)
                 .await
                 .expect("parent is the reseeded head"),
         );
         assert_eq!(events.len(), 1);
         assert_new(&events[0], extension.hash_slow(), 16);
-    }
-
-    #[tokio::test]
-    async fn zero_gap_batch_does_not_fetch_and_reseeds() {
-        let (mut arena, _root, blocks) = canonical(8);
-        let tip = &blocks[2];
-        let missing = line(tip, &[14]);
-        let head = line(&missing[0], &[15]).pop().expect("head");
-        let outcome = connect(&mut arena, head.clone(), &FailingSource, 8, 0)
-            .await
-            .expect("no fetch");
-        assert_deep(outcome, &head, 8);
     }
 }
