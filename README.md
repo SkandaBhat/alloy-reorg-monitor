@@ -5,6 +5,8 @@
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE-MIT)
 [![Apache licensed](https://img.shields.io/badge/license-Apache-blue.svg)](./LICENSE-APACHE)
 
+> **Rewrite in progress.** The crate at the repository root is the Alloy `ProviderLayer` rewrite (`ReorgLayer`, `ReorgProvider`, `ForkArena`) that v0.1 will ship. This README still describes the previous API. A full README rewrite comes in a later pull request.
+
 Fast, memory-efficient blockchain reorganization detection for Ethereum built on [Alloy](https://github.com/alloy-rs/alloy).
 
 ## Features
