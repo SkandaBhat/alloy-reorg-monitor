@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
 - Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.
+- A reorg after pruning no longer panics when the common ancestor was dropped. `ancestor` is that block's hash, taken from the retained headers' parent hash.
 - `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
 
 ### Changed
