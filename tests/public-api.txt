@@ -8,8 +8,11 @@ pub alloy_reorg_monitor::ChainEvent::NewBlock
 pub alloy_reorg_monitor::ChainEvent::NewBlock::hash: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::NewBlock::number: u64
 pub alloy_reorg_monitor::ChainEvent::Reorg
+pub alloy_reorg_monitor::ChainEvent::Reorg::ancestor: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::Reorg::depth: usize
+pub alloy_reorg_monitor::ChainEvent::Reorg::new_chain: alloc::vec::Vec<alloy_primitives::aliases::B256>
 pub alloy_reorg_monitor::ChainEvent::Reorg::new_tip: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::Reorg::old_chain: alloc::vec::Vec<alloy_primitives::aliases::B256>
 pub alloy_reorg_monitor::ChainEvent::Reorg::old_tip: alloy_primitives::aliases::B256
 impl core::clone::Clone for alloy_reorg_monitor::ChainEvent
 pub fn alloy_reorg_monitor::ChainEvent::clone(&self) -> Self

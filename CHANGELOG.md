@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
+- Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.
+- `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
+
 ### Changed
+- `ChainEvent::Reorg` includes `ancestor`, `old_chain`, and `new_chain`. `new_chain` is empty when the head moves back onto the ancestor.
 - Depend on alloy 2.7. `alloy-primitives` stays on 1.7 because alloy 2.7 still requires `^1.6`.
 - Set the minimum supported Rust version to 1.94.1.
 - Remove direct dependencies that the crate does not call.

@@ -56,7 +56,7 @@ where
 
         let header = block.header().clone();
 
-        let (evt_opt, gaps) = arena.insert(header.clone());
+        let (evt_opt, gaps) = arena.observe_head(header.clone());
 
         if let Some(evt) = evt_opt {
             let _ = event_tx.send(evt);
