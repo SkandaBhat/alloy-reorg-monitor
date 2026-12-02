@@ -14,6 +14,8 @@ fn listing_names_the_root_items() {
         "#[non_exhaustive] pub enum alloy_reorg_monitor::ChainEvent",
         "#[non_exhaustive] pub enum alloy_reorg_monitor::ReorgError",
         "#[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer",
+        "pub fn alloy_reorg_monitor::ReorgLayer::poll_interval(self, core::time::Duration) -> Self",
+        "pub fn alloy_reorg_monitor::ReorgProvider<P, N>::shutdown(&self)",
         "pub type alloy_reorg_monitor::EventReceiver",
         "pub trait alloy_reorg_monitor::HeaderHash",
         "pub trait alloy_reorg_monitor::ReorgExt",

@@ -167,16 +167,12 @@ cast rpc anvil_reorg 5 3
 
 ### Transport Optimization
 
-The monitor uses Alloy's `watch_blocks()` API, which automatically selects the most efficient method:
-- **WebSocket/IPC**: Uses server-pushed updates (most efficient)
-- **HTTP**: Falls back to intelligent polling
-
-For best performance, use WebSocket connections:
-```rust
-let provider = ProviderBuilder::new()
-    .connect("ws://localhost:8545")  // WebSocket connection
-    .await?;
-```
+A provider with a pubsub frontend is followed with `subscribe_blocks`.
+Other providers are polled with `watch_blocks` at `poll_interval` (default 1 second).
+`poll_interval` does not change a live subscription.
+If the subscription stream ends, the detector polls from then on and does not resubscribe.
+`shutdown` and dropping the provider that spawned the detector stop the task and do not start polling.
+Request timeouts stay on the Alloy provider. This layer has no timeout knob.
 
 ## Contributing
 

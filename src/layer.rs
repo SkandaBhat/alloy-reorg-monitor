@@ -134,7 +134,13 @@ where
     N: Network + Send + Sync + 'static,
     N::HeaderResponse: alloy_consensus::BlockHeader + crate::tree::HeaderHash + Clone + Send + Sync,
 {
-    /// Spawn detector exactly once; subsequent calls just clone a receiver.
+    /// Starts the detector on the first call and returns a receiver.
+    /// Later calls return another receiver for the same detector.
+    ///
+    /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
+    /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
+    /// If the subscription stream ends, the detector polls from then on and does not subscribe again.
+    /// [`Self::shutdown`] and dropping this provider stop the task and do not start polling.
     pub fn spawn_reorg_monitor(&self) -> EventReceiver {
         let tx = self.event_tx.get_or_init(|| {
             let (tx, _) = tokio::sync::broadcast::channel(self.cfg.channel_capacity);

@@ -187,8 +187,7 @@ async fn new_block_numbers(events: &mut EventReceiver, count: usize) -> Vec<u64>
     let mut numbers = Vec::new();
     timeout(Duration::from_secs(5), async {
         while numbers.len() < count {
-            if let ChainEvent::NewBlock { number, .. } =
-                events.recv().await.expect("event channel")
+            if let ChainEvent::NewBlock { number, .. } = events.recv().await.expect("event channel")
             {
                 numbers.push(number);
             }
