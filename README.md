@@ -5,7 +5,7 @@
 [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE-MIT)
 [![Apache licensed](https://img.shields.io/badge/license-Apache-blue.svg)](./LICENSE-APACHE)
 
-> The crate at the repository root is the ProviderLayer rewrite that v0.1 will ship. It exports ReorgLayer, ReorgProvider, and ForkArena. This README still describes the previous API. A later pull request replaces this README.
+> The crate at the repository root is the ProviderLayer rewrite that v0.1 will ship. This README still describes the previous API. A later pull request replaces this README.
 
 Fast, memory-efficient blockchain reorganization detection for Ethereum built on [Alloy](https://github.com/alloy-rs/alloy).
 
