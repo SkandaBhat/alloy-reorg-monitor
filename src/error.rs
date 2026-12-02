@@ -1,15 +1,21 @@
+use alloy_primitives::B256;
 use alloy_transport::TransportError;
 use thiserror::Error;
 
 /// Failure from the reorg detector.
 ///
 /// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this with `tracing` and does not return it.
+/// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], and [`Self::WatchBlocks`] stop the detector.
+/// [`Self::DeepReorg`] is logged, the tree is reseeded from that head, and the detector keeps running.
 /// A new variant can be added without a breaking change.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ReorgError {
-    /// The provider failed while loading the genesis block.
-    #[error("provider failed while loading the genesis block: {0}")]
+    /// The provider failed while loading a block, including a parent walk.
+    ///
+    /// A failure while loading genesis stops the detector.
+    /// A failure while filling a gap does not. The tree is left as it was.
+    #[error("provider request failed: {0}")]
     Provider(#[source] TransportError),
 
     /// The provider returned no block at height 0.
@@ -19,11 +25,30 @@ pub enum ReorgError {
     /// Subscribing to new block hashes failed.
     #[error("failed to subscribe to new blocks: {0}")]
     WatchBlocks(#[source] TransportError),
+
+    /// The parent walk reached the lookback window without a stored ancestor.
+    ///
+    /// The window is `lookback` headers behind the provider head.
+    /// A header at `head.number - lookback` is inside the window, including when that difference is zero.
+    /// One header below that line is outside it.
+    ///
+    /// The detector logs this error and reseeds the tree from `head`.
+    /// Monitoring continues. This is not a [`crate::ChainEvent`], because `ancestor` and the two chains are not known.
+    #[error("reorg of block {number} ({head}) is deeper than the lookback window of {lookback}")]
+    DeepReorg {
+        /// Provider head that could not be connected to a stored ancestor.
+        head: B256,
+        /// Height of the provider head.
+        number: u64,
+        /// Missing parents the walk may fetch, and the number of headers kept behind a tip.
+        lookback: usize,
+    },
 }
 
 #[cfg(test)]
 mod tests {
     use super::ReorgError;
+    use alloy_primitives::B256;
     use alloy_transport::TransportErrorKind;
     use std::error::Error;
 
@@ -44,5 +69,31 @@ mod tests {
         let err = ReorgError::WatchBlocks(TransportErrorKind::custom_str("filter dropped"));
         assert!(err.to_string().contains("filter dropped"));
         assert!(err.source().is_some());
+    }
+
+    #[test]
+    fn deep_reorg_names_the_head_and_the_window() {
+        let err = ReorgError::DeepReorg {
+            head: B256::ZERO,
+            number: 9,
+            lookback: 4,
+        };
+        match err {
+            ReorgError::DeepReorg {
+                head,
+                number,
+                lookback,
+            } => {
+                assert_eq!(head, B256::ZERO);
+                assert_eq!(number, 9);
+                assert_eq!(lookback, 4);
+            }
+            other => panic!("expected DeepReorg, got {other:?}"),
+        }
+        let text = err.to_string();
+        assert!(text.contains("9"), "{text}");
+        assert!(text.contains("4"), "{text}");
+        assert!(text.contains("deeper than the lookback window"), "{text}");
+        assert!(err.source().is_none());
     }
 }
