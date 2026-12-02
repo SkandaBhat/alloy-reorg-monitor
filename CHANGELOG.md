@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
 
 ### Changed
-- `ChainEvent::Reorg` includes `ancestor`, `old_chain`, and `new_chain`.
+- `ChainEvent::Reorg` includes `ancestor`, `old_chain`, and `new_chain`. `new_chain` is empty when the head moves back onto the ancestor.
 - Depend on alloy 2.7. `alloy-primitives` stays on 1.7 because alloy 2.7 still requires `^1.6`.
 - Set the minimum supported Rust version to 1.94.1.
 - Remove direct dependencies that the crate does not call.

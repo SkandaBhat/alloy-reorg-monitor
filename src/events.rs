@@ -12,7 +12,8 @@ use tokio::sync::broadcast;
 /// | Header extends the canonical tip | [`NewBlock`](Self::NewBlock) |
 /// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
 /// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
-/// | Same hash seen again while it is already the tip | no event |
+/// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
+/// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
 ///
@@ -57,7 +58,9 @@ pub enum ChainEvent {
         /// Height of the newly inserted block.
         number: u64,
     },
-    /// The canonical tip moved off its previous branch.
+    /// The canonical tip changed, and the new tip does not extend the previous tip.
+    ///
+    /// `new_chain` is empty when the new tip is `ancestor`.
     Reorg {
         /// Canonical blocks removed. This is `old_chain.len()`.
         depth: usize,
@@ -70,6 +73,8 @@ pub enum ChainEvent {
         /// Removed canonical hashes, from the child of `ancestor` through `old_tip`.
         old_chain: Vec<B256>,
         /// Hashes that became canonical, from the child of `ancestor` through `new_tip`.
+        ///
+        /// Empty when the new tip is `ancestor`.
         new_chain: Vec<B256>,
     },
 }

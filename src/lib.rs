@@ -6,7 +6,9 @@
 //! Extending that tip emits [`ChainEvent::NewBlock`].
 //! A sibling that does not become the tip emits [`ChainEvent::Fork`].
 //! A head on another branch emits [`ChainEvent::Reorg`], including a head that is shorter or the same height.
+//! A head on an ancestor of the tip emits [`ChainEvent::Reorg`] with an empty new chain.
 //! Seeing the current tip again emits nothing.
+//! Seeing any other stored hash emits nothing, unless that report is the provider head.
 //!
 //! Build a [`ReorgLayer`], apply it to an Alloy provider, and call
 //! [`ReorgProvider::spawn_reorg_monitor`]. That call returns an [`EventReceiver`].
