@@ -1,6 +1,12 @@
 //! # alloy-reorg-monitor
 //!
-//! Tower provider layer that emits [`ChainEvent`] values for a new header whose parent is already known.
+//! Tower provider layer that emits [`ChainEvent`] values for a header whose parent is already known.
+//!
+//! The canonical tip is the latest head the provider reported.
+//! Extending that tip emits [`ChainEvent::NewBlock`].
+//! A sibling that does not become the tip emits [`ChainEvent::Fork`].
+//! A head on another branch emits [`ChainEvent::Reorg`], including a head that is shorter or the same height.
+//! Seeing the current tip again emits nothing.
 //!
 //! Build a [`ReorgLayer`], apply it to an Alloy provider, and call
 //! [`ReorgProvider::spawn_reorg_monitor`]. That call returns an [`EventReceiver`].

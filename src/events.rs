@@ -3,6 +3,19 @@ use tokio::sync::broadcast;
 
 /// Streamed notifications from the detector.
 ///
+/// The canonical tip is the latest head the provider reported.
+/// A block that is not that head moves the tip only when it extends the tip, or when its number is strictly higher.
+/// Equal height keeps the first block that reached that height, unless the provider reports the other block as its head.
+///
+/// | Situation | Event |
+/// | --- | --- |
+/// | Header extends the canonical tip | [`NewBlock`](Self::NewBlock) |
+/// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
+/// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
+/// | Same hash seen again while it is already the tip | no event |
+///
+/// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
+///
 /// Match with a wildcard arm. A new variant can be added without a breaking change.
 ///
 /// # Examples
@@ -26,33 +39,38 @@ use tokio::sync::broadcast;
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChainEvent {
-    /// Inserted block that was not reported as a [`Self::Fork`] or [`Self::Reorg`].
+    /// The canonical tip advanced along the same branch to this header.
     NewBlock {
         /// Hash of the inserted block.
         hash: B256,
         /// Height of the inserted block.
         number: u64,
     },
-    /// The parent's first other child is canonical, and this header is not.
+    /// This header's parent already has a canonical child, and this header did not become the tip.
+    ///
+    /// `competing` is that canonical child.
     Fork {
         /// Hash of the newly inserted block.
         new: B256,
-        /// Hash of that other child.
+        /// Hash of the parent's canonical child.
         competing: B256,
         /// Height of the newly inserted block.
         number: u64,
     },
-    /// The inserted header was already canonical and its first other sibling was not.
-    ///
-    /// The arena checks that condition before it moves the best tip.
-    /// The inserted header is not canonical yet, so this variant is not returned.
+    /// The canonical tip moved off its previous branch.
     Reorg {
-        /// Longer of the two branches, counted in blocks and excluding the common ancestor.
+        /// Canonical blocks removed. This is `old_chain.len()`.
         depth: usize,
-        /// Hash of the competing sibling.
+        /// Previous canonical tip.
         old_tip: B256,
-        /// Hash of the inserted block.
+        /// Canonical tip after the switch.
         new_tip: B256,
+        /// Last block shared by the previous tip and the new tip.
+        ancestor: B256,
+        /// Removed canonical hashes, from the child of `ancestor` through `old_tip`.
+        old_chain: Vec<B256>,
+        /// Hashes that became canonical, from the child of `ancestor` through `new_tip`.
+        new_chain: Vec<B256>,
     },
 }
 
@@ -60,7 +78,8 @@ pub(crate) type EventSender = broadcast::Sender<ChainEvent>;
 
 /// [`tokio::sync::broadcast::Receiver`] of [`ChainEvent`] values.
 ///
-/// [`crate::ReorgProvider::spawn_reorg_monitor`] and [`ReorgExt::subscribe_reorgs`] return this.
+/// [`crate::ReorgProvider::spawn_reorg_monitor`] returns this.
+/// [`ReorgExt::subscribe_reorgs`] returns [`Option<EventReceiver>`].
 pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 
 /// Obtain an event stream **only after** `spawn_reorg_monitor` is called.

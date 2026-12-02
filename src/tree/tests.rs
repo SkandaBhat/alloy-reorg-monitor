@@ -152,18 +152,30 @@ fn assert_fork(event: Option<ChainEvent>, new: B256, competing: B256, number: u6
     }
 }
 
-fn assert_reorg(event: Option<ChainEvent>, depth: usize, old_tip: B256, new_tip: B256) {
+fn assert_reorg(event: Option<ChainEvent>, ancestor: B256, old_chain: &[B256], new_chain: &[B256]) {
     match event {
         Some(ChainEvent::Reorg {
-            depth: got_depth,
-            old_tip: got_old,
-            new_tip: got_new,
+            depth,
+            old_tip,
+            new_tip,
+            ancestor: got_ancestor,
+            old_chain: got_old,
+            new_chain: got_new,
         }) => {
-            assert_eq!(got_depth, depth, "depth");
-            assert_eq!(got_old, old_tip, "old tip");
-            assert_eq!(got_new, new_tip, "new tip");
+            assert_eq!(got_ancestor, ancestor, "ancestor");
+            assert_eq!(got_old, old_chain, "old chain");
+            assert_eq!(got_new, new_chain, "new chain");
+            assert_eq!(depth, old_chain.len(), "depth");
+            assert_eq!(old_tip, old_chain[old_chain.len() - 1], "old tip");
+            if new_chain.is_empty() {
+                assert_eq!(new_tip, ancestor, "new tip");
+            } else {
+                assert_eq!(new_tip, new_chain[new_chain.len() - 1], "new tip");
+            }
         }
-        other => panic!("expected Reorg depth {depth} {old_tip} -> {new_tip}, got {other:?}"),
+        other => panic!(
+            "expected Reorg ancestor {ancestor} old {old_chain:?} new {new_chain:?}, got {other:?}"
+        ),
     }
 }
 
@@ -215,9 +227,9 @@ fn one_block_reorg_when_the_provider_head_switches() {
     let new = tagged(&parent, 2, 3);
     assert_reorg(
         reported(&mut arena, new.clone()),
-        1,
-        old.hash_slow(),
-        new.hash_slow(),
+        parent.hash_slow(),
+        &[old.hash_slow()],
+        &[new.hash_slow()],
     );
 }
 
@@ -244,15 +256,23 @@ fn three_block_reorg() {
         if side.len() == 1 {
             assert_fork(event, side[0].hash_slow(), canonical[1].hash_slow(), 2);
         } else if side.len() < 4 {
-            assert!(
-                !matches!(
-                    event,
-                    Some(ChainEvent::Fork { .. } | ChainEvent::Reorg { .. })
-                ),
-                "side block emitted {event:?}"
-            );
+            assert_quiet(event);
         } else {
-            assert_reorg(event, 3, canonical[3].hash_slow(), side[3].hash_slow());
+            assert_reorg(
+                event,
+                canonical[0].hash_slow(),
+                &[
+                    canonical[1].hash_slow(),
+                    canonical[2].hash_slow(),
+                    canonical[3].hash_slow(),
+                ],
+                &[
+                    side[0].hash_slow(),
+                    side[1].hash_slow(),
+                    side[2].hash_slow(),
+                    side[3].hash_slow(),
+                ],
+            );
         }
     }
 }
@@ -274,9 +294,9 @@ fn reorg_to_a_longer_chain() {
     let winner = tagged(&fork, 2, 3);
     assert_reorg(
         inserted(&mut arena, winner.clone()),
-        1,
-        old.hash_slow(),
-        winner.hash_slow(),
+        genesis.hash_slow(),
+        &[old.hash_slow()],
+        &[fork.hash_slow(), winner.hash_slow()],
     );
 
     let extension = tagged(&winner, 3, 4);
@@ -295,6 +315,8 @@ fn reorg_to_a_shorter_chain() {
     let kept = tagged(&ancestor, 2, 2);
     let dropped_mid = tagged(&kept, 3, 3);
     let old_tip = tagged(&dropped_mid, 4, 4);
+    let kept_hash = kept.hash_slow();
+    let mid_hash = dropped_mid.hash_slow();
     inserted(&mut arena, ancestor.clone());
     inserted(&mut arena, kept);
     inserted(&mut arena, dropped_mid);
@@ -303,9 +325,28 @@ fn reorg_to_a_shorter_chain() {
     let new_tip = tagged(&ancestor, 2, 20);
     assert_reorg(
         reported(&mut arena, new_tip.clone()),
-        3,
-        old_tip.hash_slow(),
-        new_tip.hash_slow(),
+        ancestor.hash_slow(),
+        &[kept_hash, mid_hash, old_tip.hash_slow()],
+        &[new_tip.hash_slow()],
+    );
+}
+
+#[test]
+fn provider_head_rewinds_along_the_same_chain() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let ancestor = tagged(&genesis, 1, 1);
+    let mid = tagged(&ancestor, 2, 2);
+    let tip = tagged(&mid, 3, 3);
+    inserted(&mut arena, ancestor.clone());
+    inserted(&mut arena, mid.clone());
+    inserted(&mut arena, tip.clone());
+
+    assert_reorg(
+        reported(&mut arena, ancestor.clone()),
+        ancestor.hash_slow(),
+        &[mid.hash_slow(), tip.hash_slow()],
+        &[],
     );
 }
 
@@ -353,17 +394,13 @@ fn fork_later_becomes_reorg() {
     );
 
     let side = tagged(&fork, 2, 6);
-    let side_event = inserted(&mut arena, side.clone());
-    assert!(
-        !matches!(side_event, Some(ChainEvent::Reorg { .. })),
-        "a same-height side block must not switch the tip, got {side_event:?}"
-    );
+    assert_quiet(inserted(&mut arena, side.clone()));
 
     let winner = tagged(&side, 3, 7);
     assert_reorg(
         inserted(&mut arena, winner.clone()),
-        2,
-        old_tip.hash_slow(),
-        winner.hash_slow(),
+        genesis.hash_slow(),
+        &[old_parent.hash_slow(), old_tip.hash_slow()],
+        &[fork.hash_slow(), side.hash_slow(), winner.hash_slow()],
     );
 }

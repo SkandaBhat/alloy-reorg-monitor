@@ -41,6 +41,7 @@ async fn main() -> Result<()> {
                 depth,
                 old_tip,
                 new_tip,
+                ..
             } => {
                 println!("REORG DETECTED! Depth: {} blocks", depth);
                 println!("  Old tip: {}", old_tip);
