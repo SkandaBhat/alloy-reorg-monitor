@@ -143,7 +143,7 @@ After a [`ChainEvent::Reorg`] or a [`ChainEvent::DeepReorg`], the next header th
 
 When the head's parent is not stored, the detector walks parent hashes with `get_block_by_hash` and inserts those headers oldest-first. Each parent hash comes from the previous header, so the walk is serial. The walk stops when it finds a stored parent.
 
-The floor is `number.saturating_sub(lookback)`. The walk fetches a header at that height and connects when its parent is stored. It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent. The task logs [`ReorgError::DeepReorg`], emits [`ChainEvent::DeepReorg`], replaces the tree with the new head, and keeps running. `old_tip` is the tip from before that replacement. `new_tip` and `number` describe the provider head. `lookback` is the configured bound. `ancestor` and the two chains are not known, so this is not [`ChainEvent::Reorg`].
+The floor is `number.saturating_sub(lookback)`. The walk fetches a header at that height and connects when its parent is stored. It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent. The detector replaces the tree with the new head, emits [`ChainEvent::DeepReorg`], logs [`ReorgError::DeepReorg`], and keeps running. `old_tip` is the tip from before that replacement. `new_tip` and `number` describe the provider head. `lookback` is the configured bound. `ancestor` and the two chains are not known, so this is not [`ChainEvent::Reorg`].
 
 A provider error during the walk, including a timeout or a missing parent, is [`ReorgError::Provider`]. The tree is left as it was. The detector does not reseed.
 
@@ -202,7 +202,7 @@ That method wraps `watch_blocks_from`. The inner stream fetches `eth_getBlockByN
 
 Use `watch_canonical_blocks_from` when you want the canonical chain from a chosen height, the block body on each event, and `Removed` plus `Added` for a reorg inside the buffer. A reorg past the buffer is a failed stream. Following `finalized` is a `block_tag` on that builder. This crate has no finality tag.
 
-Use this crate when the provider head should become the tip as soon as it is reported, including when that head is shorter. You also get `Fork` for a sibling that does not become the tip, the retained hash chains on `Reorg`, and a detector that emits `DeepReorg`, reseeds, and keeps running. A pubsub client is followed with `subscribe_blocks` until that subscription ends.
+Use this crate when the provider head should become the tip as soon as it is reported, including when that head is shorter. You also get `Fork` when the new header's parent already has a canonical child and the tip stays, the retained hash chains on `Reorg`, and a detector that emits `DeepReorg`, reseeds, and keeps running. A pubsub client is followed with `subscribe_blocks` until that subscription ends.
 
 Alloy's `watch_canonical_logs_from` is the log stream with the same kind of canonical reconciliation. This crate does not emit logs or receipts.
 
@@ -238,7 +238,14 @@ ANVIL_REQUIRED=1 cargo test --all-features --test anvil_feed
 
 ## License
 
-Licensed under MIT or Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`.
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Contributing
 
