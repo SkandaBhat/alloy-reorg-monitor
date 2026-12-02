@@ -1,10 +1,11 @@
 use alloy_consensus::BlockHeader;
 use alloy_json_rpc::{RequestPacket, ResponsePacket};
-use alloy_network::{Ethereum, Network};
-use alloy_primitives::U64;
+use alloy_network::{Ethereum, Network, TransactionBuilder};
+use alloy_primitives::{B256, U256, U64};
 use alloy_provider::{Provider, ProviderBuilder, ProviderLayer};
 use alloy_reorg_monitor::{ChainEvent, EventReceiver, HeaderHash, ReorgLayer, ReorgProvider};
 use alloy_rpc_client::ClientBuilder;
+use alloy_rpc_types::TransactionRequest;
 use alloy_transport::{TransportError, TransportFut};
 use std::{
     io::{BufRead, BufReader},
@@ -88,6 +89,9 @@ fn anvil_available() -> bool {
     {
         Ok(status) if status.success() => true,
         _ => {
+            if std::env::var_os("ANVIL_REQUIRED").is_some() {
+                panic!("ANVIL_REQUIRED is set but `anvil --version` failed");
+            }
             eprintln!("anvil --version failed; skipping anvil feed tests");
             false
         }
@@ -139,7 +143,10 @@ fn free_port() -> u16 {
 }
 
 macro_rules! connect {
-    ($url:expr) => {{
+    ($url:expr) => {
+        connect!($url, 256)
+    };
+    ($url:expr, $lookback:expr) => {{
         let methods = Arc::new(Mutex::new(Vec::new()));
         let client = ClientBuilder::default()
             .layer(RecordLayer {
@@ -149,6 +156,7 @@ macro_rules! connect {
             .await
             .expect("connect");
         let provider = ReorgLayer::new()
+            .lookback($lookback)
             .poll_interval(POLL)
             .layer(ProviderBuilder::new().connect_client(client));
         (provider, methods)
@@ -472,4 +480,459 @@ async fn ws_dead_socket_emits_feed_ended_and_does_not_poll() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(recorded(&methods), snapshot);
     assert!(events.try_recv().is_err());
+}
+
+const EVENT_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn ready_method(subscription: bool) -> &'static str {
+    if subscription {
+        "eth_subscribe"
+    } else {
+        "eth_newBlockFilter"
+    }
+}
+
+async fn take_events(events: &mut EventReceiver, count: usize) -> Vec<ChainEvent> {
+    let mut taken = Vec::with_capacity(count);
+    timeout(EVENT_TIMEOUT, async {
+        while taken.len() < count {
+            taken.push(events.recv().await.expect("event channel"));
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out after {} events: {taken:?}", taken.len()));
+    taken
+}
+
+fn assert_no_more(events: &mut EventReceiver) {
+    if let Ok(event) = events.try_recv() {
+        panic!("unexpected event: {event:?}");
+    }
+}
+
+fn expect_new_block(event: &ChainEvent, number: u64, hash: B256) {
+    match event {
+        ChainEvent::NewBlock {
+            number: got_number,
+            hash: got_hash,
+        } => {
+            assert_eq!(*got_number, number, "{event:?}");
+            assert_eq!(*got_hash, hash, "{event:?}");
+        }
+        other => panic!("expected NewBlock {number} {hash}, got {other:?}"),
+    }
+}
+
+async fn hash_at(provider: &impl Provider<Ethereum>, number: u64) -> B256 {
+    provider
+        .get_block_by_number(number.into())
+        .await
+        .expect("get block")
+        .unwrap_or_else(|| panic!("missing block {number}"))
+        .header
+        .hash
+}
+
+async fn snapshot_id(provider: &impl Provider<Ethereum>) -> String {
+    provider
+        .raw_request::<_, String>("evm_snapshot".into(), ())
+        .await
+        .expect("evm_snapshot")
+}
+
+async fn revert_to(provider: &impl Provider<Ethereum>, id: &str) {
+    let reverted: bool = provider
+        .raw_request("evm_revert".into(), (id,))
+        .await
+        .expect("evm_revert");
+    assert!(reverted, "evm_revert rejected snapshot {id}");
+}
+
+async fn control_provider(port: u16) -> impl Provider<Ethereum> {
+    ProviderBuilder::new()
+        .connect(&url("http", port))
+        .await
+        .expect("http control")
+}
+
+async fn send_value(provider: &impl Provider<Ethereum>) {
+    let accounts = provider.get_accounts().await.expect("eth_accounts");
+    let request = TransactionRequest::default()
+        .with_from(accounts[0])
+        .with_to(accounts[1])
+        .with_value(U256::from(1));
+    let _: B256 = provider
+        .raw_request("eth_sendTransaction".into(), (request,))
+        .await
+        .expect("eth_sendTransaction");
+}
+
+async fn assert_one_block_reorg<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+
+    mine(control, 1).await;
+    let base = take_events(&mut events, 1).await;
+    let ancestor = hash_at(control, 1).await;
+    expect_new_block(&base[0], 1, ancestor);
+
+    let snap = snapshot_id(control).await;
+    mine(control, 1).await;
+    let old = take_events(&mut events, 1).await;
+    let old_hash = hash_at(control, 2).await;
+    expect_new_block(&old[0], 2, old_hash);
+
+    revert_to(control, &snap).await;
+    send_value(control).await;
+    let switched = take_events(&mut events, 1).await;
+    let new_hash = hash_at(control, 2).await;
+    assert_ne!(old_hash, new_hash, "replacement block reused the old hash");
+
+    match &switched[0] {
+        ChainEvent::Reorg {
+            depth,
+            ancestor: got_ancestor,
+            old_chain,
+            new_chain,
+            old_tip,
+            new_tip,
+        } => {
+            assert_eq!(*depth, 1);
+            assert_eq!(*got_ancestor, ancestor);
+            assert_eq!(old_chain.as_slice(), &[old_hash]);
+            assert_eq!(new_chain.as_slice(), &[new_hash]);
+            assert_eq!(*old_tip, old_hash);
+            assert_eq!(*new_tip, new_hash);
+        }
+        other => panic!("expected Reorg, got {other:?}"),
+    }
+    assert_no_more(&mut events);
+}
+
+async fn assert_three_block_reorg<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+
+    mine(control, 1).await;
+    let base = take_events(&mut events, 1).await;
+    let ancestor = hash_at(control, 1).await;
+    expect_new_block(&base[0], 1, ancestor);
+
+    let snap = snapshot_id(control).await;
+    let mut old_chain = Vec::with_capacity(3);
+    for number in 2..=4 {
+        mine(control, 1).await;
+        let mined = take_events(&mut events, 1).await;
+        let hash = hash_at(control, number).await;
+        expect_new_block(&mined[0], number, hash);
+        old_chain.push(hash);
+    }
+    let old_tip = *old_chain.last().expect("three removed blocks");
+
+    revert_to(control, &snap).await;
+    send_value(control).await;
+    let switched = take_events(&mut events, 1).await;
+    let first_new = hash_at(control, 2).await;
+    assert_ne!(first_new, old_chain[0]);
+    match &switched[0] {
+        ChainEvent::Reorg {
+            depth,
+            ancestor: got_ancestor,
+            old_chain: got_old,
+            new_chain,
+            old_tip: got_old_tip,
+            new_tip,
+        } => {
+            assert_eq!(*depth, old_chain.len());
+            assert_eq!(*got_ancestor, ancestor);
+            assert_eq!(got_old.as_slice(), old_chain.as_slice());
+            assert_eq!(new_chain.as_slice(), &[first_new]);
+            assert_eq!(*got_old_tip, old_tip);
+            assert_eq!(*new_tip, first_new);
+        }
+        other => panic!("expected Reorg, got {other:?}"),
+    }
+
+    for number in 3..=5 {
+        mine(control, 1).await;
+        let extended = take_events(&mut events, 1).await;
+        expect_new_block(&extended[0], number, hash_at(control, number).await);
+    }
+    assert_no_more(&mut events);
+}
+
+async fn assert_reorg_past_pruned_ancestor<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+    lookback: usize,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let snapshot_above_genesis = lookback as u64 + 1;
+    let blocks_that_drop_the_snapshot = lookback as u64 + 1;
+    let old_tip_height = snapshot_above_genesis + blocks_that_drop_the_snapshot;
+    let new_head_height = snapshot_above_genesis + 1;
+
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+
+    for number in 1..=snapshot_above_genesis {
+        mine(control, 1).await;
+        let mined = take_events(&mut events, 1).await;
+        expect_new_block(&mined[0], number, hash_at(control, number).await);
+    }
+    let snap = snapshot_id(control).await;
+
+    let mut old_tip = B256::ZERO;
+    let mut replaced = B256::ZERO;
+    for number in new_head_height..=old_tip_height {
+        mine(control, 1).await;
+        let mined = take_events(&mut events, 1).await;
+        let hash = hash_at(control, number).await;
+        expect_new_block(&mined[0], number, hash);
+        if number == new_head_height {
+            replaced = hash;
+        }
+        old_tip = hash;
+    }
+
+    revert_to(control, &snap).await;
+    send_value(control).await;
+    let switched = take_events(&mut events, 1).await;
+    let new_hash = hash_at(control, new_head_height).await;
+    assert_ne!(
+        replaced, new_hash,
+        "replacement block reused the pruned hash"
+    );
+    match &switched[0] {
+        ChainEvent::DeepReorg {
+            old_tip: got_old,
+            new_tip,
+            number,
+            lookback: got_lookback,
+        } => {
+            assert_eq!(*got_old, old_tip);
+            assert_eq!(*new_tip, new_hash);
+            assert_eq!(*number, new_head_height);
+            assert_eq!(*got_lookback, lookback);
+        }
+        other => panic!("expected DeepReorg, got {other:?}"),
+    }
+
+    mine(control, 1).await;
+    let continued = take_events(&mut events, 1).await;
+    expect_new_block(
+        &continued[0],
+        new_head_height + 1,
+        hash_at(control, new_head_height + 1).await,
+    );
+    assert_no_more(&mut events);
+}
+
+async fn assert_past_lookback<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+    lookback: usize,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let premined = lookback as u64 + 2;
+    mine(control, premined).await;
+    let genesis = hash_at(control, 0).await;
+
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+    mine(control, 1).await;
+
+    let head_number = premined + 1;
+    let head = hash_at(control, head_number).await;
+    let reseeded = take_events(&mut events, 1).await;
+    match &reseeded[0] {
+        ChainEvent::DeepReorg {
+            old_tip,
+            new_tip,
+            number,
+            lookback: got_lookback,
+        } => {
+            assert_eq!(*old_tip, genesis);
+            assert_eq!(*new_tip, head);
+            assert_eq!(*number, head_number);
+            assert_eq!(*got_lookback, lookback);
+        }
+        other => panic!("expected DeepReorg, got {other:?}"),
+    }
+
+    mine(control, 1).await;
+    let next_number = head_number + 1;
+    let continued = take_events(&mut events, 1).await;
+    expect_new_block(
+        &continued[0],
+        next_number,
+        hash_at(control, next_number).await,
+    );
+    assert_no_more(&mut events);
+}
+
+async fn assert_plain_mining<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+    let count = 5u64;
+    mine(control, count).await;
+    let mined = take_events(&mut events, count as usize).await;
+    for (index, event) in mined.iter().enumerate() {
+        let number = index as u64 + 1;
+        assert!(
+            matches!(event, ChainEvent::NewBlock { .. }),
+            "plain mining emitted {event:?}"
+        );
+        expect_new_block(event, number, hash_at(control, number).await);
+    }
+    assert_no_more(&mut events);
+}
+
+#[tokio::test]
+async fn http_reorgs_one_block_at_the_same_height() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_one_block_reorg(provider, methods, &control, false).await;
+}
+
+#[tokio::test]
+async fn http_reorgs_three_blocks_onto_a_longer_chain() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_three_block_reorg(provider, methods, &control, false).await;
+}
+
+#[tokio::test]
+async fn http_reorg_past_pruned_ancestor_emits_deep_reorg() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let lookback = 2;
+    let (provider, methods) = connect!(&url("http", anvil.port), lookback);
+    let control = control_provider(anvil.port).await;
+    assert_reorg_past_pruned_ancestor(provider, methods, &control, false, lookback).await;
+}
+
+#[tokio::test]
+async fn http_head_past_lookback_reseeds_and_continues() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port), 2);
+    let control = control_provider(anvil.port).await;
+    assert_past_lookback(provider, methods, &control, false, 2).await;
+}
+
+#[tokio::test]
+async fn http_plain_mining_emits_only_new_blocks() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_plain_mining(provider, methods, &control, false).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_reorgs_one_block_at_the_same_height() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("ws", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_one_block_reorg(provider, methods, &control, true).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_reorgs_three_blocks_onto_a_longer_chain() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("ws", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_three_block_reorg(provider, methods, &control, true).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_reorg_past_pruned_ancestor_emits_deep_reorg() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let lookback = 2;
+    let (provider, methods) = connect!(&url("ws", anvil.port), lookback);
+    let control = control_provider(anvil.port).await;
+    assert_reorg_past_pruned_ancestor(provider, methods, &control, true, lookback).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_head_past_lookback_reseeds_and_continues() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("ws", anvil.port), 2);
+    let control = control_provider(anvil.port).await;
+    assert_past_lookback(provider, methods, &control, true, 2).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_plain_mining_emits_only_new_blocks() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("ws", anvil.port));
+    let control = control_provider(anvil.port).await;
+    assert_plain_mining(provider, methods, &control, true).await;
 }

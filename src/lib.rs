@@ -6,6 +6,9 @@
 //! Extending that tip emits [`ChainEvent::NewBlock`].
 //! A sibling that does not become the tip emits [`ChainEvent::Fork`].
 //! A head on another branch emits [`ChainEvent::Reorg`], including a head that is shorter or the same height.
+//! The detector adopts that head as soon as the provider reports it.
+//! `new_chain` lists the headers that are canonical with that head, and it ends at the head.
+//! A later header that extends the new tip emits [`ChainEvent::NewBlock`].
 //! A head on an ancestor of the tip emits [`ChainEvent::Reorg`] with an empty new chain.
 //! After pruning drops the shared parent, that reorg still names the parent's hash.
 //! The two chains list only headers the tree still holds.
@@ -19,6 +22,8 @@
 //! A header at `head.number.saturating_sub(lookback)` is inside that window.
 //! One header below it, with no stored ancestor, is [`ReorgError::DeepReorg`].
 //! The monitor logs that error, emits [`ChainEvent::DeepReorg`], reseeds the tree from the head, and keeps running.
+//! A running monitor emits that event when it has pruned the shared ancestor and the walk cannot reach a stored header inside the window.
+//! The next header that extends the reseeded tip emits [`ChainEvent::NewBlock`].
 //! A provider timeout during the walk is [`ReorgError::Provider`]. The tree is left unchanged.
 //!
 //! Build a [`ReorgLayer`], apply it to an Alloy provider, and call
