@@ -14,13 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - A missing parent is filled by walking `get_block_by_hash` back to a stored block, then inserting those headers oldest-first. The walk is serial. `lookback` caps it.
 - `ReorgError::Provider` covers a failed parent fetch, including a request timeout. The tree is left unchanged. The display text no longer says the failure was genesis.
-
-### Fixed
-- Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
-- Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.
-- `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
-
-### Changed
 - `ChainEvent::Reorg` includes `ancestor`, `old_chain`, and `new_chain`. `new_chain` is empty when the head moves back onto the ancestor.
 - Depend on alloy 2.7. `alloy-primitives` stays on 1.7 because alloy 2.7 still requires `^1.6`.
 - Set the minimum supported Rust version to 1.94.1.
@@ -29,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ChainEvent` and `ReorgError` are `non_exhaustive`.
 - Detector failures are `ReorgError` values. Provider failures keep `alloy_transport::TransportError`.
 - `EventReceiver` is re-exported from the crate root.
+
+### Fixed
+- Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
+- Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.
+- A reorg after pruning no longer panics when the common ancestor was dropped. `ancestor` is that block's hash, taken from the retained headers' parent hash. Reporting the pruned ancestor as the head again keeps that block as `ancestor` and leaves `new_chain` empty. Inserting that block again links the retained children that name it.
+- `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
 
 ### Removed
 - `ReorgLayer::gap_batch`. Each parent hash comes from the previous header, so the walk cannot batch. Zero skipped the walk and reseeded.

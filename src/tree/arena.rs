@@ -109,8 +109,25 @@ where
         });
         self.index.insert(block_hash, node_id);
         self.nodes[parent_id as usize].children.push(node_id);
+        self.relink_orphans(node_id);
 
         (self.classify(node_id, as_head), SmallVec::new())
+    }
+
+    fn relink_orphans(&mut self, parent_id: NodeId) {
+        let parent_hash = self.hash_of(parent_id);
+        let mut orphans = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate().skip(1) {
+            let id = index as NodeId;
+            if id != parent_id && node.parent.is_none() && node.header.parent_hash() == parent_hash
+            {
+                orphans.push(id);
+            }
+        }
+        for child_id in orphans {
+            self.nodes[child_id as usize].parent = Some(parent_id);
+            self.nodes[parent_id as usize].children.push(child_id);
+        }
     }
 
     fn adopt_existing(&mut self, node_id: NodeId, as_head: bool) -> Option<ChainEvent> {
@@ -186,43 +203,110 @@ where
     }
 
     fn divergent(&self, old_tip: NodeId, new_tip: NodeId) -> Diverged {
-        let mut old_chain = Vec::new();
-        let mut new_chain = Vec::new();
-        let mut old_current = old_tip;
-        let mut new_current = new_tip;
+        let old_path = self.path_from_tip(old_tip);
+        let new_path = self.path_from_tip(new_tip);
 
+        if let Some(ancestor) = old_path.iter().copied().find(|id| new_path.contains(id)) {
+            return Diverged {
+                ancestor: self.hash_of(ancestor),
+                old_chain: self.above(&old_path, ancestor),
+                new_chain: self.above(&new_path, ancestor),
+            };
+        }
+
+        let old_root = old_path[old_path.len() - 1];
+        let new_root = new_path[new_path.len() - 1];
+        let old_parent = self.nodes[old_root as usize].header.parent_hash();
+        let new_parent = self.nodes[new_root as usize].header.parent_hash();
+
+        if let Some(ancestor) = self.find_hash(&new_path, old_parent) {
+            return Diverged {
+                ancestor: old_parent,
+                old_chain: self.chronological(&old_path),
+                new_chain: self.above(&new_path, ancestor),
+            };
+        }
+
+        if let Some(ancestor) = self.find_hash(&old_path, new_parent) {
+            return Diverged {
+                ancestor: new_parent,
+                old_chain: self.above(&old_path, ancestor),
+                new_chain: self.chronological(&new_path),
+            };
+        }
+
+        if old_parent == new_parent {
+            return Diverged {
+                ancestor: old_parent,
+                old_chain: self.chronological(&old_path),
+                new_chain: self.chronological(&new_path),
+            };
+        }
+
+        if self.genesis(new_root) {
+            return Diverged {
+                ancestor: self.hash_of(new_root),
+                old_chain: self.chronological(&old_path),
+                new_chain: self.above(&new_path, new_root),
+            };
+        }
+
+        if self.genesis(old_root) {
+            return Diverged {
+                ancestor: self.hash_of(old_root),
+                old_chain: self.above(&old_path, old_root),
+                new_chain: self.chronological(&new_path),
+            };
+        }
+
+        Diverged {
+            ancestor: old_parent,
+            old_chain: self.chronological(&old_path),
+            new_chain: self.chronological(&new_path),
+        }
+    }
+
+    fn path_from_tip(&self, tip: NodeId) -> Vec<NodeId> {
+        let mut path = Vec::new();
+        let mut current = tip;
         loop {
-            if old_current == new_current {
-                old_chain.reverse();
-                new_chain.reverse();
-                return Diverged {
-                    ancestor: self.nodes[old_current as usize].header.hash(),
-                    old_chain,
-                    new_chain,
-                };
-            }
-
-            let old_height = self.nodes[old_current as usize].header.number();
-            let new_height = self.nodes[new_current as usize].header.number();
-            if old_height > new_height {
-                old_chain.push(self.nodes[old_current as usize].header.hash());
-                old_current = self.parent_of(old_current);
-            } else if new_height > old_height {
-                new_chain.push(self.nodes[new_current as usize].header.hash());
-                new_current = self.parent_of(new_current);
-            } else {
-                old_chain.push(self.nodes[old_current as usize].header.hash());
-                new_chain.push(self.nodes[new_current as usize].header.hash());
-                old_current = self.parent_of(old_current);
-                new_current = self.parent_of(new_current);
+            path.push(current);
+            match self.nodes[current as usize].parent {
+                Some(parent) => current = parent,
+                None => return path,
             }
         }
     }
 
-    fn parent_of(&self, node_id: NodeId) -> NodeId {
-        self.nodes[node_id as usize]
-            .parent
-            .expect("connected headers meet at genesis")
+    fn above(&self, path: &[NodeId], ancestor: NodeId) -> Vec<B256> {
+        let mut chain: Vec<B256> = path
+            .iter()
+            .copied()
+            .take_while(|id| *id != ancestor)
+            .map(|id| self.hash_of(id))
+            .collect();
+        chain.reverse();
+        chain
+    }
+
+    fn chronological(&self, path: &[NodeId]) -> Vec<B256> {
+        path.iter()
+            .rev()
+            .copied()
+            .map(|id| self.hash_of(id))
+            .collect()
+    }
+
+    fn hash_of(&self, node_id: NodeId) -> B256 {
+        self.nodes[node_id as usize].header.hash()
+    }
+
+    fn find_hash(&self, path: &[NodeId], hash: B256) -> Option<NodeId> {
+        path.iter().copied().find(|&id| self.hash_of(id) == hash)
+    }
+
+    fn genesis(&self, node_id: NodeId) -> bool {
+        node_id == 0
     }
 
     /// Remove branches deeper than `best_tip.number - lookback`.

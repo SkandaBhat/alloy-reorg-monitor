@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 /// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
 /// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
 /// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
+/// | Shared parent was pruned, and the retained headers still name it | [`Reorg`](Self::Reorg), and `ancestor` is that parent hash |
 /// | Parent walk reaches the lookback floor with no stored ancestor | [`DeepReorg`](Self::DeepReorg) |
 /// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
@@ -63,6 +64,8 @@ pub enum ChainEvent {
     /// The canonical tip changed, and the new tip does not extend the previous tip.
     ///
     /// `new_chain` is empty when the new tip is `ancestor`.
+    /// Both chains list only headers still in the tree.
+    /// `depth` is `old_chain.len()`, so headers already dropped by pruning are not counted.
     Reorg {
         /// Canonical blocks removed. This is `old_chain.len()`.
         depth: usize,
@@ -70,11 +73,18 @@ pub enum ChainEvent {
         old_tip: B256,
         /// Canonical tip after the switch.
         new_tip: B256,
-        /// Last block shared by the previous tip and the new tip.
+        /// Newest shared block the retained headers can name.
+        ///
+        /// This is that block's hash while it is stored.
+        /// After pruning drops it, this is the parent hash on the oldest retained header of each side.
+        /// Reporting that pruned block as the head uses its own hash, and `new_chain` is empty.
+        /// A fork below that pruned parent names the deepest stored header both sides still reach.
         ancestor: B256,
-        /// Removed canonical hashes, from the child of `ancestor` through `old_tip`.
+        /// Removed canonical hashes still in the tree, oldest first, through `old_tip`.
+        ///
+        /// The first hash is the child of `ancestor` when that child is still stored.
         old_chain: Vec<B256>,
-        /// Hashes that became canonical, from the child of `ancestor` through `new_tip`.
+        /// Hashes that became canonical and are still in the tree, oldest first, through `new_tip`.
         ///
         /// Empty when the new tip is `ancestor`.
         new_chain: Vec<B256>,
