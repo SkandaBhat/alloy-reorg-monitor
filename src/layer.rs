@@ -1,8 +1,7 @@
 use crate::events::*;
 use alloy_network::Network;
 use alloy_provider::{Provider, ProviderLayer, RootProvider};
-use once_cell::sync::OnceCell;
-use std::{marker::PhantomData, time::Duration};
+use std::{marker::PhantomData, sync::OnceLock, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
@@ -87,8 +86,8 @@ struct DetectorTask {
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
-    event_tx: OnceCell<EventSender>,
-    task: OnceCell<DetectorTask>,
+    event_tx: OnceLock<EventSender>,
+    task: OnceLock<DetectorTask>,
     _pd: PhantomData<N>,
 }
 
@@ -98,7 +97,7 @@ impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
             inner: self.inner.clone(),
             cfg: self.cfg.clone(),
             event_tx: self.event_tx.clone(),
-            task: OnceCell::new(),
+            task: OnceLock::new(),
             _pd: PhantomData,
         }
     }
@@ -120,8 +119,8 @@ where
                 channel_capacity: self.channel_capacity,
                 poll_interval: self.poll_interval,
             },
-            event_tx: OnceCell::new(),
-            task: OnceCell::new(),
+            event_tx: OnceLock::new(),
+            task: OnceLock::new(),
             _pd: PhantomData,
         }
     }
@@ -133,8 +132,11 @@ where
     N: Network + Send + Sync + 'static,
     N::HeaderResponse: alloy_consensus::BlockHeader + crate::tree::HeaderHash + Clone + Send + Sync,
 {
-    /// Starts the detector on the first call and returns a receiver.
-    /// Later calls return another receiver for the same detector.
+    /// Starts the detector on the first call on this value and returns a receiver.
+    /// Later calls on this value return another receiver for the same detector.
+    ///
+    /// A clone does not share the running task. Calling this method on a clone starts another detector.
+    /// When the clone was taken after the first call, both detectors send on the same channel.
     ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
     /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
