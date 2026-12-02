@@ -535,3 +535,38 @@ fn fork_later_becomes_reorg() {
         &[fork.hash_slow(), side.hash_slow(), winner.hash_slow()],
     );
 }
+
+#[test]
+fn reorg_after_prune_names_the_dropped_ancestor() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 3);
+    let mut parent = genesis;
+    let mut canonical = Vec::new();
+    for number in 1..=5 {
+        let block = tagged(&parent, number, number);
+        inserted(&mut arena, block.clone());
+        parent = block.clone();
+        canonical.push(block);
+    }
+
+    let sibling = tagged(&canonical[0], 2, 20);
+    assert_fork(
+        inserted(&mut arena, sibling.clone()),
+        sibling.hash_slow(),
+        canonical[1].hash_slow(),
+        2,
+    );
+
+    arena.prune();
+    assert_reorg(
+        reported(&mut arena, sibling.clone()),
+        canonical[0].hash_slow(),
+        &[
+            canonical[1].hash_slow(),
+            canonical[2].hash_slow(),
+            canonical[3].hash_slow(),
+            canonical[4].hash_slow(),
+        ],
+        &[sibling.hash_slow()],
+    );
+}
