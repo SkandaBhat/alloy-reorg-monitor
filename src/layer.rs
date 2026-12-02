@@ -1,7 +1,11 @@
 use crate::events::*;
 use alloy_network::Network;
 use alloy_provider::{Provider, ProviderLayer, RootProvider};
-use std::{marker::PhantomData, sync::OnceLock, time::Duration};
+use std::{
+    marker::PhantomData,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
@@ -79,15 +83,30 @@ struct DetectorTask {
     stop: watch::Sender<bool>,
 }
 
-/// Alloy provider that can run the reorg detector.
+impl Drop for DetectorTask {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        self.handle.abort();
+    }
+}
+
+/// Sender and detector task shared by every clone of a [`ReorgProvider`].
+struct Monitor {
+    events: OnceLock<EventSender>,
+    task: OnceLock<DetectorTask>,
+}
+
+/// Alloy provider that runs one reorg detector, shared by every clone.
 ///
-/// [`Self::spawn_reorg_monitor`] starts the detector on the first call.
-/// [`ReorgExt::subscribe_reorgs`] attaches another receiver after that.
+/// [`Self::spawn_reorg_monitor`] starts that detector on the first call.
+/// A later call on this provider or a clone returns another receiver for the same detector.
+/// [`Self::shutdown`] on any clone stops it.
+/// The detector also stops when the last clone is dropped.
+/// [`ReorgExt::subscribe_reorgs`] attaches another receiver after the detector has started.
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
-    event_tx: OnceLock<EventSender>,
-    task: OnceLock<DetectorTask>,
+    monitor: Arc<Monitor>,
     _pd: PhantomData<N>,
 }
 
@@ -96,8 +115,7 @@ impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
         Self {
             inner: self.inner.clone(),
             cfg: self.cfg.clone(),
-            event_tx: self.event_tx.clone(),
-            task: OnceLock::new(),
+            monitor: Arc::clone(&self.monitor),
             _pd: PhantomData,
         }
     }
@@ -119,8 +137,10 @@ where
                 channel_capacity: self.channel_capacity,
                 poll_interval: self.poll_interval,
             },
-            event_tx: OnceLock::new(),
-            task: OnceLock::new(),
+            monitor: Arc::new(Monitor {
+                events: OnceLock::new(),
+                task: OnceLock::new(),
+            }),
             _pd: PhantomData,
         }
     }
@@ -132,8 +152,10 @@ where
     N: Network + Send + Sync + 'static,
     N::HeaderResponse: alloy_consensus::BlockHeader + crate::tree::HeaderHash + Clone + Send + Sync,
 {
-    /// Starts the detector on the first call on this value and returns a receiver.
-    /// Later calls on this value return another receiver for the same detector.
+    /// Starts the detector on the first call and returns a receiver.
+    ///
+    /// Later calls, including calls on clones, return another receiver for that same detector.
+    /// A call after [`Self::shutdown`] returns a receiver for the stopped detector and does not start another.
     ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
     /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
@@ -141,21 +163,27 @@ where
     /// The subscription stream stays open across those reconnects.
     /// When the stream ends, the detector emits [`ChainEvent::FeedEnded`] and stops.
     /// It does not call `watch_blocks` on that client.
-    /// [`Self::shutdown`] and dropping this provider stop the task and do not start polling.
+    /// [`Self::shutdown`] on this provider or any clone stops the task and does not start polling.
+    /// Dropping one clone leaves the task running. Dropping the last clone stops it.
     pub fn spawn_reorg_monitor(&self) -> EventReceiver {
-        let tx = self.event_tx.get_or_init(|| {
-            let (tx, _) = tokio::sync::broadcast::channel(self.cfg.channel_capacity);
-            tx
-        });
+        let capacity = self.cfg.channel_capacity;
+        let cfg = self.cfg.clone();
+        let inner = self.inner.clone();
+        let monitor = &self.monitor;
+        let tx = monitor
+            .events
+            .get_or_init(|| {
+                let (tx, _) = tokio::sync::broadcast::channel(capacity);
+                tx
+            })
+            .clone();
 
-        self.task.get_or_init(|| {
+        monitor.task.get_or_init(|| {
             let (stop_tx, stop_rx) = watch::channel(false);
-            let prov = self.inner.clone();
-            let cfg = self.cfg.clone();
             let tx_c = tx.clone();
             let handle = tokio::spawn(async move {
                 if let Err(e) =
-                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.poll_interval, stop_rx)
+                    crate::task::run_detector(inner, tx_c, cfg.lookback, cfg.poll_interval, stop_rx)
                         .await
                 {
                     tracing::error!("Reorg detector error: {}", e);
@@ -172,23 +200,18 @@ where
 }
 
 impl<P, N: Network> ReorgProvider<P, N> {
-    /// Stops the detector started by [`Self::spawn_reorg_monitor`].
+    /// Stops the detector started by [`Self::spawn_reorg_monitor`] on this provider or any clone.
     ///
-    /// The provider that called `spawn_reorg_monitor` owns the task. This sets that task's stop
-    /// flag, then aborts it. The task does not start polling. Dropping that provider does the
-    /// same. A clone does not own the task, so dropping a clone leaves the detector running.
+    /// This sets the task's stop flag, then aborts it. The task does not start polling.
+    /// A later [`Self::spawn_reorg_monitor`] returns a receiver for that stopped detector and does not start another.
+    /// Dropping one clone leaves the detector running. Dropping the last clone stops it the same way.
+    /// Calling this before the detector has started does nothing.
     pub fn shutdown(&self) {
-        let Some(task) = self.task.get() else {
+        let Some(task) = self.monitor.task.get() else {
             return;
         };
         let _ = task.stop.send(true);
         task.handle.abort();
-    }
-}
-
-impl<P, N: Network> Drop for ReorgProvider<P, N> {
-    fn drop(&mut self) {
-        self.shutdown();
     }
 }
 
@@ -198,7 +221,7 @@ where
     N: Network,
 {
     fn subscribe_reorgs(&self) -> Option<EventReceiver> {
-        self.event_tx.get().map(|tx| tx.subscribe())
+        self.monitor.events.get().map(|tx| tx.subscribe())
     }
 }
 

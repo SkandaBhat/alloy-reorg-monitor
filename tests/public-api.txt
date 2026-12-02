@@ -63,8 +63,6 @@ impl<P, N: alloy_network::Network> alloy_reorg_monitor::ReorgProvider<P, N>
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::shutdown(&self)
 impl<P, N> alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> alloy_reorg_monitor::EventReceiver
-impl<P, N: alloy_network::Network> core::ops::drop::Drop for alloy_reorg_monitor::ReorgProvider<P, N>
-pub fn alloy_reorg_monitor::ReorgProvider<P, N>::drop(&mut self)
 impl<P, N> alloy_provider::provider::trait::Provider<N> for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::root(&self) -> &alloy_provider::provider::root::RootProvider<N>
 impl<P, N> alloy_reorg_monitor::ReorgExt for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
