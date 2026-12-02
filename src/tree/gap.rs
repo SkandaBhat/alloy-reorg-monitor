@@ -66,14 +66,17 @@ where
             return Ok(reseed(arena, head, lookback));
         }
         let parent = header.parent_hash();
-        let on_floor = header.number() == floor;
-        fetched.push(header);
-        if arena.contains(parent) {
+        if let Some(parent_number) = arena.stored_number(parent) {
+            if parent_number < floor {
+                return Ok(reseed(arena, head, lookback));
+            }
+            fetched.push(header);
             return Ok(apply(arena, fetched, head));
         }
-        if on_floor {
+        if header.number() == floor {
             return Ok(reseed(arena, head, lookback));
         }
+        fetched.push(header);
         next = parent;
     }
 

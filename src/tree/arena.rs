@@ -79,8 +79,9 @@ where
         self.observe(header, true)
     }
 
-    pub(crate) fn contains(&self, hash: B256) -> bool {
-        self.index.contains_key(&hash)
+    pub(crate) fn stored_number(&self, hash: B256) -> Option<u64> {
+        let id = *self.index.get(&hash)?;
+        Some(self.nodes[id as usize].header.number())
     }
 
     pub(crate) fn canonical_tip(&self) -> B256 {

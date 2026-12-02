@@ -30,7 +30,7 @@ pub enum ReorgError {
     ///
     /// The window floor is `number.saturating_sub(lookback as u64)`.
     /// A header at that height is inside the window, including when the floor is zero.
-    /// One header below it is outside the window.
+    /// A stored header below the floor is outside the window. Genesis kept after pruning does not count.
     ///
     /// The detector logs this error, emits [`crate::ChainEvent::DeepReorg`], and reseeds the tree from `head`.
     /// Monitoring continues. `ancestor` and the two chains are not known, so this is not [`crate::ChainEvent::Reorg`].

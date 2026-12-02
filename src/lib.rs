@@ -15,7 +15,8 @@
 //! The walk stops at a stored parent, or after `lookback` missing parents.
 //! Each parent hash comes from the previous header, so the requests are serial.
 //! A header at `head.number.saturating_sub(lookback)` is inside that window.
-//! One header below it, with no stored ancestor, is [`ReorgError::DeepReorg`].
+//! A stored header below that floor is not an ancestor the walk may use.
+//! That includes genesis kept after pruning. The result is [`ReorgError::DeepReorg`].
 //! The monitor logs that error, emits [`ChainEvent::DeepReorg`], reseeds the tree from the head, and keeps running.
 //! A provider timeout during the walk is [`ReorgError::Provider`]. The tree is left unchanged.
 //!
