@@ -1,7 +1,11 @@
-//! Diff the public API listing with nightly rustdoc JSON.
+//! Snapshot of the public API.
+//!
+//! `cargo test` checks that the snapshot names the root items. It does not
+//! rebuild the listing. CI diffs the full listing with cargo-public-api 0.53.0
+//! on nightly-2026-12-02.
 //!
 //! ```text
-//! cargo +nightly public-api -ss --all-features --color never | diff -u tests/public-api.txt -
+//! cargo +nightly-2026-12-02 public-api -ss --all-features --color never | diff -u tests/public-api.txt -
 //! ```
 //!
 //! `-ss` omits blanket impls and auto traits.
