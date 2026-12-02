@@ -193,6 +193,23 @@ where
         let new_root = new_path[new_path.len() - 1];
         let old_parent = self.nodes[old_root as usize].header.parent_hash();
         let new_parent = self.nodes[new_root as usize].header.parent_hash();
+
+        if let Some(ancestor) = self.find_hash(&new_path, old_parent) {
+            return Diverged {
+                ancestor: old_parent,
+                old_chain: self.chronological(&old_path),
+                new_chain: self.above(&new_path, ancestor),
+            };
+        }
+
+        if let Some(ancestor) = self.find_hash(&old_path, new_parent) {
+            return Diverged {
+                ancestor: new_parent,
+                old_chain: self.above(&old_path, ancestor),
+                new_chain: self.chronological(&new_path),
+            };
+        }
+
         if old_parent == new_parent {
             return Diverged {
                 ancestor: old_parent,
@@ -201,7 +218,7 @@ where
             };
         }
 
-        if self.hash_of(new_root) == old_parent || self.genesis(new_root) {
+        if self.genesis(new_root) {
             return Diverged {
                 ancestor: self.hash_of(new_root),
                 old_chain: self.chronological(&old_path),
@@ -209,7 +226,7 @@ where
             };
         }
 
-        if self.hash_of(old_root) == new_parent || self.genesis(old_root) {
+        if self.genesis(old_root) {
             return Diverged {
                 ancestor: self.hash_of(old_root),
                 old_chain: self.above(&old_path, old_root),
@@ -257,6 +274,10 @@ where
 
     fn hash_of(&self, node_id: NodeId) -> B256 {
         self.nodes[node_id as usize].header.hash()
+    }
+
+    fn find_hash(&self, path: &[NodeId], hash: B256) -> Option<NodeId> {
+        path.iter().copied().find(|&id| self.hash_of(id) == hash)
     }
 
     fn genesis(&self, node_id: NodeId) -> bool {

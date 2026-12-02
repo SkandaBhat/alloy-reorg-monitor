@@ -71,6 +71,7 @@ pub enum ChainEvent {
         /// Last block shared by the previous tip and the new tip.
         ///
         /// When that block has been pruned, this is the parent hash of the oldest retained block on each side.
+        /// If the provider reports that block again, this is its hash.
         ancestor: B256,
         /// Removed canonical hashes, from the child of `ancestor` through `old_tip`.
         old_chain: Vec<B256>,
