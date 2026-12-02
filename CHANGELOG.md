@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ChainEvent` has variants `NewBlock`, `Fork`, `Reorg`, `DeepReorg`, and `FeedEnded`. `ChainEvent` and `ReorgError` are `non_exhaustive`.
 - Transaction sends, fills, calls, and gas estimates run on the inner provider.
 - With the default `ws` feature, a pubsub client is followed with `subscribe_blocks`. The detector polls when that subscription is unavailable, and it always polls when `ws` is off. The default poll interval is 1 second.
-- A reorg past the lookback window emits `DeepReorg`, reseeds from that head, and keeps running. The default lookback is 256 headers. The default event buffer is 64.
+- A reorg past the lookback window reseeds from that head, emits `DeepReorg`, and keeps running. The default lookback is 256 headers. The default event buffer is 64.
 - `ReorgProvider::shutdown` stops the detector for the rest of that provider's life, including a call before the first spawn. A later `spawn_reorg_monitor` returns `DetectorStopped`. Dropping the last clone stops the detector. Neither stop emits `FeedEnded`.
 - `examples/watch_mainnet.rs` prints each `ChainEvent` from `ETH_RPC_URL`. Ctrl-C shuts the detector down. `examples/anvil_reorg_demo.rs` starts Anvil and forces a reorg with `evm_snapshot` and `evm_revert`.
 - The minimum supported Rust version is 1.94.1. The crate depends on alloy 2.7.
