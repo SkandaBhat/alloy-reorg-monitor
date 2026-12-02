@@ -236,3 +236,43 @@ jobs:
         fi
     - name: Package dry run
       run: cargo package
+
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 0
+    - name: Install gitleaks
+      run: |
+        version=8.30.1
+        archive="gitleaks_${version}_linux_x64.tar.gz"
+        curl -sSfL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
+        echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  ${archive}" | sha256sum -c -
+        tar -xzf "$archive" gitleaks
+        ./gitleaks version
+    - name: Scan the push or pull request range
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BEFORE_SHA: ${{ github.event.before }}
+        SHA: ${{ github.sha }}
+      run: |
+        if [ "$EVENT_NAME" = "pull_request" ]; then
+          range="${BASE_SHA}..${HEAD_SHA}"
+        elif [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+          range="$SHA"
+        else
+          range="${BEFORE_SHA}..${SHA}"
+        fi
+        left="${range%%..*}"
+        right="${range##*..}"
+        git rev-parse --verify "${left}^{commit}"
+        git rev-parse --verify "${right}^{commit}"
+        echo "gitleaks log range: $range"
+        ./gitleaks git --no-banner --redact --exit-code 1 --log-opts="-m $range"
