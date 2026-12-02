@@ -79,3 +79,5 @@ jobs:
       run: cargo test --all-features --test anvil_feed
       env:
         ANVIL_REQUIRED: "1"
+    - name: Run anvil reorg example
+      run: cargo run --example anvil_reorg_demo

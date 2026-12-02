@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `examples/watch_mainnet.rs` prints each `ChainEvent` from `ETH_RPC_URL` until Ctrl-C.
+- `examples/anvil_reorg_demo.rs` forces an Anvil reorg with `evm_snapshot` and `evm_revert` and prints the events.
 - `ReorgLayer::poll_interval` sets the `watch_blocks` interval. The default is 1 second. A live `subscribe_blocks` subscription ignores it.
 - `ReorgProvider::shutdown` stops the detector from any clone, including a call made before the first spawn. Dropping the last clone does the same. Neither starts polling or emits `FeedEnded`. A receiver you already hold ends with `RecvError::Closed`. A later `spawn_reorg_monitor` returns `DetectorStopped` and does not start another detector.
 - Providers with a pubsub frontend use `subscribe_blocks`. Providers without pubsub poll from the start.
@@ -36,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EventReceiver` docs. `subscribe_reorgs` returns `Option<EventReceiver>`.
 
 ### Removed
+- `examples/basic_reorg_monitor.rs` and `examples/basic_reorg_monitor_fixed.rs`.
 - `ReorgLayer::gap_batch`. Each parent hash comes from the previous header, so the walk cannot batch. Zero skipped the walk and reseeded.
 
 ## [0.1.0] - 2025-01-10

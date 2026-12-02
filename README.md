@@ -93,6 +93,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Failures are [`ReorgError`] values. The task logs them with `tracing` and does not return them. Install a `tracing` subscriber if you want those logs.
 
+## Examples
+
+`watch_mainnet` prints each [`ChainEvent`] on one line. Set `ETH_RPC_URL` to an `http`, `https`, `ws`, or `wss` URL. The process stops when you press Ctrl-C.
+
+```bash
+ETH_RPC_URL=http://127.0.0.1:8545 cargo run --example watch_mainnet
+```
+
+`anvil_reorg_demo` starts a local Anvil node and replaces a mined block with `evm_snapshot` and `evm_revert`. It prints each `NewBlock`, then the `Reorg` with its depth, ancestor, `old_chain`, and `new_chain`, then the following `NewBlock`. The command exits with an error when `anvil` is not on `PATH`. Install Anvil with `foundryup`.
+
+```bash
+cargo run --example anvil_reorg_demo
+```
+
 ## Events
 
 Seeing the current tip again emits nothing. Seeing any other stored hash emits nothing, unless that report is the provider head and the tip moves.
