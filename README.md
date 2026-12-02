@@ -31,9 +31,9 @@ The `serde` feature adds `Serialize` and `Deserialize` for [`ChainEvent`].
 
 ## Quick start
 
-Keep the [`ReorgProvider`] from `ReorgLayer::layer` alive for as long as you want events. Dropping it, or calling [`ReorgProvider::shutdown`], stops the detector.
+Clones of a [`ReorgProvider`] share one detector. [`ReorgProvider::spawn_reorg_monitor`] starts it on the first call. A later call on any clone returns another receiver for that detector. [`ReorgProvider::shutdown`] on any clone stops it, and a later call does not start another detector. Dropping one clone leaves the detector running. Dropping the last clone stops it. Keep one clone alive for as long as you want events.
 
-`ProviderBuilder::new()` installs the recommended fillers. `ProviderBuilder::layer` places those fillers outside this layer, so `connect` returns a value without `spawn_reorg_monitor`. Apply `ReorgLayer::layer` after `connect`.
+`ProviderBuilder::new()` installs the recommended fillers. `ProviderBuilder::layer` places those fillers outside this layer, so `connect` returns a value without `spawn_reorg_monitor`. Apply `ReorgLayer::layer` after `connect`. `send_transaction`, `call`, and `estimate_gas` then run on that inner provider, so the fillers still set nonce, gas, and chain id.
 
 [`ChainEvent`] and [`ReorgError`] are `non_exhaustive`. Keep a wildcard arm.
 
@@ -89,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-[`ReorgExt::subscribe_reorgs`] returns another receiver after `spawn_reorg_monitor` has run on that value. It returns [`None`] before that call. A clone made before the call does not share the channel. A clone made after the call does. `spawn_reorg_monitor` on a clone starts a second detector. Dropping the clone does not stop the original detector.
+[`ReorgExt::subscribe_reorgs`] returns another receiver after `spawn_reorg_monitor` has run on this provider or any clone. It returns [`None`] before that call.
 
 Failures are [`ReorgError`] values. The task logs them with `tracing` and does not return them. Install a `tracing` subscriber if you want those logs.
 
@@ -139,7 +139,7 @@ A provider error during the walk, including a timeout or a missing parent, is [`
 
 [`ChainEvent::FeedEnded`] means the `subscribe_blocks` stream ended and the detector stopped. It does not call `watch_blocks` on that client. Requests on that client fail after the pubsub service stops.
 
-[`ReorgProvider::shutdown`], and dropping the provider that started the detector, abort the task. That stop does not emit `FeedEnded`, and it does not start polling.
+[`ReorgProvider::shutdown`] on any clone aborts the task. Dropping the last clone does the same. That stop does not emit `FeedEnded`, and it does not start polling.
 
 An HTTP `watch_blocks` stream that ends does not emit `FeedEnded`. The task returns without an event.
 

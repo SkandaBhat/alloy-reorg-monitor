@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `ReorgLayer::poll_interval` sets the `watch_blocks` interval. The default is 1 second. A live `subscribe_blocks` subscription ignores it.
-- `ReorgProvider::shutdown` stops the detector. Dropping the provider that spawned it does the same. Neither starts polling.
+- `ReorgProvider::shutdown` stops the detector from any clone. Dropping the last clone does the same. Neither starts polling. A later `spawn_reorg_monitor` does not start another detector.
 - Providers with a pubsub frontend use `subscribe_blocks`. Providers without pubsub poll from the start.
 - `ChainEvent::FeedEnded` and `ReorgError::FeedEnded` when a block subscription ends. Alloy's WebSocket transport reconnects and resubscribes while its retries last. The stream stays open across those reconnects. When it ends, the detector emits the event, logs the error, and stops. It does not call `watch_blocks`.
 - `ReorgError::DeepReorg` when a parent walk reaches the lookback window without a stored ancestor. The detector logs it, reseeds from that head, and keeps monitoring.
@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EventReceiver` is re-exported from the crate root.
 
 ### Fixed
+- Clones of a `ReorgProvider` share one detector. `spawn_reorg_monitor` starts it once. `shutdown` on a clone stops it. The detector keeps running until the last clone drops.
+- `ReorgProvider` forwards transaction send, fill, call, and gas estimate methods to the inner provider. Fillers under this layer still run on `send_transaction`.
 - Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs as soon as that head is reported. `Reorg.new_chain` ends at that head, and the next extension is `NewBlock`. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
 - Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.
 - A reorg after pruning no longer panics when the common ancestor was dropped. `ancestor` is that block's hash, taken from the retained headers' parent hash. Reporting the pruned ancestor as the head again keeps that block as `ancestor` and leaves `new_chain` empty. Inserting that block again links the retained children that name it.
