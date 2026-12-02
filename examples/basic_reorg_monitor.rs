@@ -19,7 +19,7 @@ async fn main() -> Result<()> {
     let layer = ReorgLayer::new();
     let provider = layer.layer(base_provider);
 
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor()?;
 
     println!("Monitoring for reorgs...");
 

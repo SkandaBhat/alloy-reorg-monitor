@@ -53,6 +53,23 @@ pub enum ReorgError {
     },
 }
 
+/// [`crate::ReorgProvider::spawn_reorg_monitor`] refused to start or attach a detector.
+///
+/// [`crate::ReorgProvider::shutdown`] stops the detector for the rest of this provider's life.
+/// A task that has already finished is stopped too.
+/// A later spawn returns this error and does not start another detector.
+/// Apply `ReorgLayer::layer` again when you want a new detector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetectorStopped;
+
+impl std::fmt::Display for DetectorStopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("reorg detector is stopped")
+    }
+}
+
+impl std::error::Error for DetectorStopped {}
+
 #[cfg(test)]
 mod tests {
     use super::ReorgError;
@@ -110,5 +127,12 @@ mod tests {
         assert!(text.contains("4"), "{text}");
         assert!(text.contains("deeper than the lookback window"), "{text}");
         assert!(err.source().is_none());
+    }
+
+    #[test]
+    fn detector_stopped_is_an_error() {
+        let err = super::DetectorStopped;
+        assert_eq!(err.to_string(), "reorg detector is stopped");
+        assert!(std::error::Error::source(&err).is_none());
     }
 }

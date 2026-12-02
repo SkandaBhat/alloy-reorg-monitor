@@ -24,6 +24,7 @@ include     = [
 alloy-provider   = { version = "2.7", default-features = false }
 alloy-network    = { version = "2.7", default-features = false }
 alloy-transport  = { version = "2.7", default-features = false }
+alloy-json-rpc   = { version = "2.7", default-features = false }
 alloy-primitives = "1.7"
 alloy-rpc-types  = "2.7"
 alloy-consensus  = "2.7"
@@ -38,10 +39,10 @@ serde            = { version = "1.0", optional = true }
 
 [dev-dependencies]
 anyhow        = "1.0"
+async-trait   = "0.1"
 tracing-subscriber = "0.3"
 alloy-provider = { version = "2.7", default-features = false, features = ["reqwest"] }
 alloy-rpc-client = { version = "2.7", default-features = false }
-alloy-json-rpc = "2.7"
 tower = "0.5"
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "sync", "time"] }
 

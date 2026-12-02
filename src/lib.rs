@@ -8,7 +8,7 @@ mod layer;
 mod task;
 mod tree;
 
-pub use error::ReorgError;
+pub use error::{DetectorStopped, ReorgError};
 pub use events::{ChainEvent, EventReceiver, ReorgExt};
 pub use layer::{ReorgLayer, ReorgProvider};
 pub use tree::HeaderHash;

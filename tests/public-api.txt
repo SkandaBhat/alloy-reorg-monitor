@@ -43,6 +43,19 @@ impl core::fmt::Debug for alloy_reorg_monitor::ReorgError
 pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for alloy_reorg_monitor::ReorgError
 pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct alloy_reorg_monitor::DetectorStopped
+impl core::clone::Clone for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::clone(&self) -> Self
+impl core::cmp::Eq for alloy_reorg_monitor::DetectorStopped
+impl core::cmp::PartialEq for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::eq(&self, &Self) -> bool
+impl core::error::Error for alloy_reorg_monitor::DetectorStopped
+impl core::fmt::Debug for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for alloy_reorg_monitor::DetectorStopped
+impl core::marker::StructuralPartialEq for alloy_reorg_monitor::DetectorStopped
 #[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer
 impl alloy_reorg_monitor::ReorgLayer
 pub fn alloy_reorg_monitor::ReorgLayer::channel_capacity(self, usize) -> Self
@@ -62,11 +75,18 @@ pub struct alloy_reorg_monitor::ReorgProvider<P, N: alloy_network::Network>
 impl<P, N: alloy_network::Network> alloy_reorg_monitor::ReorgProvider<P, N>
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::shutdown(&self)
 impl<P, N> alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
-pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> alloy_reorg_monitor::EventReceiver
-impl<P, N: alloy_network::Network> core::ops::drop::Drop for alloy_reorg_monitor::ReorgProvider<P, N>
-pub fn alloy_reorg_monitor::ReorgProvider<P, N>::drop(&mut self)
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> core::result::Result<alloy_reorg_monitor::EventReceiver, alloy_reorg_monitor::DetectorStopped>
 impl<P, N> alloy_provider::provider::trait::Provider<N> for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::call(&self, <N as alloy_network::Network>::TransactionRequest) -> alloy_provider::provider::eth_call::EthCall<N, alloy_primitives::bytes_::Bytes>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::estimate_gas(&self, <N as alloy_network::Network>::TransactionRequest) -> alloy_provider::provider::eth_call::EthCall<N, alloy_primitives::aliases::U64, u64>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::fill_and_sign_transaction<'life0, 'async_trait>(&'life0 self, <N as alloy_network::Network>::TransactionRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<<N as alloy_network::Network>::TxEnvelope>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::fill_transaction<'life0, 'async_trait>(&'life0 self, <N as alloy_network::Network>::TransactionRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<alloy_rpc_types_eth::transaction::request::FillTransaction<<N as alloy_network::Network>::TxEnvelope>>> + core::marker::Send + 'async_trait)>> where <N as alloy_network::Network>::TxEnvelope: alloy_json_rpc::RpcRecv, Self: 'async_trait, 'life0: 'async_trait
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::root(&self) -> &alloy_provider::provider::root::RootProvider<N>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::send_raw_transaction<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [u8]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<alloy_provider::heart::PendingTransactionBuilder<N>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::send_raw_transaction_conditional<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [u8], alloy_rpc_types_eth::erc4337::TransactionConditional) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<alloy_provider::heart::PendingTransactionBuilder<N>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::send_raw_transaction_sync<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [u8]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<<N as alloy_network::Network>::ReceiptResponse>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::sign_transaction<'life0, 'async_trait>(&'life0 self, <N as alloy_network::Network>::TransactionRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = alloy_transport::error::TransportResult<alloy_primitives::bytes_::Bytes>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::transaction_request(&self) -> <N as alloy_network::Network>::TransactionRequest
 impl<P, N> alloy_reorg_monitor::ReorgExt for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::subscribe_reorgs(&self) -> core::option::Option<alloy_reorg_monitor::EventReceiver>
 impl<P: core::clone::Clone, N: alloy_network::Network> core::clone::Clone for alloy_reorg_monitor::ReorgProvider<P, N>
