@@ -377,6 +377,137 @@ fn duplicate_block_is_idempotent() {
 }
 
 #[test]
+fn provider_head_that_extends_the_tip_is_a_new_block() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let parent = tagged(&genesis, 1, 1);
+    inserted(&mut arena, parent.clone());
+
+    let head = tagged(&parent, 2, 2);
+    assert_new(reported(&mut arena, head.clone()), head.hash_slow(), 2);
+    assert_quiet(reported(&mut arena, head));
+}
+
+#[test]
+fn gap_parent_insert_then_head_extends_the_same_chain() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let tip = tagged(&genesis, 1, 1);
+    inserted(&mut arena, tip.clone());
+
+    let parent = tagged(&tip, 2, 2);
+    let head = tagged(&parent, 3, 3);
+    let (event, gaps) = arena.observe_head(head.clone());
+    assert_quiet(event);
+    assert_eq!(gaps.as_slice(), &[parent.hash_slow()]);
+
+    assert_new(inserted(&mut arena, parent.clone()), parent.hash_slow(), 2);
+    assert_new(reported(&mut arena, head.clone()), head.hash_slow(), 3);
+    assert_quiet(inserted(&mut arena, parent));
+    assert_quiet(reported(&mut arena, head));
+}
+
+#[test]
+fn gap_parent_sibling_then_provider_head_reorgs_once() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let canonical = tagged(&genesis, 1, 1);
+    let old_tip = tagged(&canonical, 2, 2);
+    inserted(&mut arena, canonical.clone());
+    inserted(&mut arena, old_tip.clone());
+
+    let side_parent = tagged(&genesis, 1, 5);
+    let head = tagged(&side_parent, 2, 6);
+    let (event, gaps) = arena.observe_head(head.clone());
+    assert_quiet(event);
+    assert_eq!(gaps.as_slice(), &[side_parent.hash_slow()]);
+
+    assert_fork(
+        inserted(&mut arena, side_parent.clone()),
+        side_parent.hash_slow(),
+        canonical.hash_slow(),
+        1,
+    );
+    assert_reorg(
+        reported(&mut arena, head.clone()),
+        genesis.hash_slow(),
+        &[canonical.hash_slow(), old_tip.hash_slow()],
+        &[side_parent.hash_slow(), head.hash_slow()],
+    );
+    assert_quiet(reported(&mut arena, head.clone()));
+    assert_quiet(inserted(&mut arena, head));
+    assert_quiet(inserted(&mut arena, side_parent));
+}
+
+#[test]
+fn taller_gap_parent_reorgs_and_the_following_head_is_new() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let canonical = tagged(&genesis, 1, 1);
+    inserted(&mut arena, canonical.clone());
+
+    let side = tagged(&genesis, 1, 4);
+    let mid = tagged(&side, 2, 5);
+    let head = tagged(&mid, 3, 6);
+
+    let (event, gaps) = arena.observe_head(head.clone());
+    assert_quiet(event);
+    assert_eq!(gaps.as_slice(), &[mid.hash_slow()]);
+
+    let (event, gaps) = arena.insert(mid.clone());
+    assert_quiet(event);
+    assert_eq!(gaps.as_slice(), &[side.hash_slow()]);
+
+    assert_fork(
+        inserted(&mut arena, side.clone()),
+        side.hash_slow(),
+        canonical.hash_slow(),
+        1,
+    );
+    assert_reorg(
+        inserted(&mut arena, mid.clone()),
+        genesis.hash_slow(),
+        &[canonical.hash_slow()],
+        &[side.hash_slow(), mid.hash_slow()],
+    );
+    assert_new(reported(&mut arena, head.clone()), head.hash_slow(), 3);
+    assert_quiet(reported(&mut arena, head));
+}
+
+#[test]
+fn known_sibling_reported_as_head_switches_the_tip() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 64);
+    let first = tagged(&genesis, 1, 1);
+    inserted(&mut arena, first.clone());
+    let sibling = tagged(&genesis, 1, 2);
+    assert_fork(
+        inserted(&mut arena, sibling.clone()),
+        sibling.hash_slow(),
+        first.hash_slow(),
+        1,
+    );
+    assert_quiet(inserted(&mut arena, sibling.clone()));
+
+    assert_reorg(
+        reported(&mut arena, sibling.clone()),
+        genesis.hash_slow(),
+        &[first.hash_slow()],
+        &[sibling.hash_slow()],
+    );
+    assert_quiet(reported(&mut arena, sibling.clone()));
+    assert_quiet(inserted(&mut arena, sibling.clone()));
+
+    assert_reorg(
+        reported(&mut arena, first.clone()),
+        genesis.hash_slow(),
+        &[sibling.hash_slow()],
+        &[first.hash_slow()],
+    );
+    assert_quiet(inserted(&mut arena, first));
+}
+
+#[test]
 fn fork_later_becomes_reorg() {
     let genesis = make_header(0, B256::ZERO);
     let mut arena = ForkArena::new(genesis.clone(), 64);
