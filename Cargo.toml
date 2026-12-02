@@ -3,13 +3,13 @@ name        = "alloy-reorg-monitor"
 version     = "0.1.0"
 edition     = "2021"
 rust-version = "1.94.1"
-authors     = ["Skanda Bhat"]
 license     = "MIT OR Apache-2.0"
 repository  = "https://github.com/SkandaBhat/alloy-reorg-monitor"
+documentation = "https://docs.rs/alloy-reorg-monitor"
 readme      = "README.md"
 keywords    = ["ethereum", "reorg", "alloy", "evm", "blockchain"]
-categories  = ["cryptography::cryptocurrencies", "network-programming"]
-description = "Provider layer for real-time Ethereum fork / re-org detection (Alloy)."
+categories  = ["cryptography::cryptocurrencies", "asynchronous", "network-programming"]
+description = "Alloy provider layer that follows the Ethereum head and reports forks and reorgs."
 include     = [
     "/src/**",
     "/examples/**",
@@ -51,3 +51,10 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "sync", "ti
 default = ["ws"]
 ws = ["alloy-provider/pubsub", "alloy-provider/ws"]
 serde   = ["dep:serde", "serde/derive", "alloy-primitives/serde"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
