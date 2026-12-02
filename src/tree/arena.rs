@@ -79,6 +79,10 @@ where
         self.observe(header, true)
     }
 
+    pub(crate) fn contains(&self, hash: B256) -> bool {
+        self.index.contains_key(&hash)
+    }
+
     fn observe(&mut self, header: H, as_head: bool) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
         let block_hash = header.hash();
 

@@ -1,13 +1,15 @@
 use crate::{
     error::ReorgError,
     events::*,
-    tree::{ForkArena, HeaderHash},
+    tree::{
+        gap::{self, GapOutcome},
+        ForkArena, HeaderHash,
+    },
 };
 use alloy_consensus::BlockHeader;
 use alloy_network::{BlockResponse, Network};
 use alloy_provider::Provider;
-use futures::{stream::FuturesUnordered, StreamExt};
-use std::collections::VecDeque;
+use futures::StreamExt;
 
 pub(crate) async fn run_detector<P, N>(
     provider: P,
@@ -29,6 +31,7 @@ where
     let genesis_header = genesis.header().clone();
 
     let mut arena = ForkArena::new(genesis_header, lookback);
+    let headers = gap::ProviderHeaders::new(provider.clone());
 
     let poller = provider
         .watch_blocks()
@@ -38,8 +41,6 @@ where
     let mut stream = poller
         .into_stream()
         .flat_map(|hashes| futures::stream::iter(hashes.into_iter()));
-
-    let mut pending_gaps = VecDeque::new();
 
     while let Some(block_hash) = stream.next().await {
         let block = match provider.get_block_by_hash(block_hash).await {
@@ -55,44 +56,17 @@ where
         };
 
         let header = block.header().clone();
-
-        let (evt_opt, gaps) = arena.observe_head(header.clone());
-
-        if let Some(evt) = evt_opt {
-            let _ = event_tx.send(evt);
-        }
-
-        for gap in gaps {
-            if !pending_gaps.contains(&gap) {
-                pending_gaps.push_back(gap);
-            }
-        }
-
-        if !pending_gaps.is_empty() {
-            let mut futs = FuturesUnordered::new();
-
-            for _ in 0..gap_batch {
-                if let Some(hash) = pending_gaps.pop_front() {
-                    let p = provider.clone();
-                    futs.push(async move { p.get_block_by_hash(hash).await.ok().flatten() });
+        match gap::connect(&mut arena, header, &headers, lookback, gap_batch).await {
+            Ok(GapOutcome::Connected { events }) => {
+                for event in events {
+                    let _ = event_tx.send(event);
                 }
             }
-
-            while let Some(block_opt) = futs.next().await {
-                if let Some(block) = block_opt {
-                    let header = block.header().clone();
-                    let (evt_opt, new_gaps) = arena.insert(header);
-
-                    if let Some(evt) = evt_opt {
-                        let _ = event_tx.send(evt);
-                    }
-
-                    for gap in new_gaps {
-                        if !pending_gaps.contains(&gap) {
-                            pending_gaps.push_back(gap);
-                        }
-                    }
-                }
+            Ok(GapOutcome::Reseeded { error }) => {
+                tracing::error!("{error}");
+            }
+            Err(error) => {
+                tracing::error!("{error}");
             }
         }
 

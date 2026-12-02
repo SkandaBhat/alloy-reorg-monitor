@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `ReorgError::DeepReorg` when a parent walk reaches the lookback window without a stored ancestor. The detector logs it, reseeds from that head, and keeps monitoring. This is not a `ChainEvent`.
+
+### Changed
+- A missing parent is filled by walking `get_block_by_hash` back to a stored block, then inserting those headers oldest-first. The walk is serial. `lookback` caps it. `gap_batch` of zero fetches nothing, and a positive value does not shorten the walk.
+- `ReorgError::Provider` covers a failed parent fetch, including a request timeout. The tree is left unchanged. The display text no longer says the failure was genesis.
+
 ### Fixed
 - Fork and reorg classification. A sibling that does not become the tip emits `Fork`. The canonical tip is the provider's latest head, so a shorter head reorgs. A block that is not a reported head still reorgs when its number is strictly higher, and equal height keeps the first-seen tip. `Reorg.depth` is the number of canonical blocks removed.
 - Seeing a stored hash again emits nothing and does not create a second child. Reporting that hash as the provider head emits `Reorg` only when the tip moves.

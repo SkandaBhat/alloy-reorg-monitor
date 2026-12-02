@@ -17,6 +17,9 @@ use tokio::sync::broadcast;
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
 ///
+/// A provider head whose parent walk does not reach a stored block inside the lookback window emits nothing here.
+/// That failure is [`crate::ReorgError::DeepReorg`]. The detector logs it and reseeds from the head.
+///
 /// Match with a wildcard arm. A new variant can be added without a breaking change.
 ///
 /// # Examples

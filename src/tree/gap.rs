@@ -1,49 +1,29 @@
-//! Parent walk for a provider head whose parent is not stored.
-//!
-//! The window floor is `head.number.saturating_sub(lookback)`.
-//! A header at that height is inside the window. One header below it is not.
-//! The walk fetches at most `lookback` missing parents, `gap_batch` at a time.
-//! Each parent hash comes from the previous header, so each batch is serial.
-//! Fetched headers are inserted oldest-first, then the head is applied.
-//! If the header on the floor has no stored parent, the tree is replaced by that head
-//! and the caller receives [`crate::ReorgError::DeepReorg`].
-
 use crate::{
     error::ReorgError,
     events::ChainEvent,
     tree::{ForkArena, HeaderHash},
 };
 use alloy_consensus::BlockHeader;
+use alloy_network::BlockResponse;
 use alloy_primitives::B256;
 use alloy_transport::{TransportError, TransportErrorKind};
+use std::marker::PhantomData;
 
-/// Block source for the parent walk. Tests use a map. The detector uses the provider.
 pub(crate) trait ParentSource {
-    /// Header stored in the fork tree.
     type Header: BlockHeader + HeaderHash + Clone + Send + Sync + 'static;
 
-    /// Load the header for `hash`.
-    ///
-    /// `Ok(None)` means the provider has no such block.
-    /// A transport failure, including a request timeout, is `Err`.
     fn fetch(
         &self,
         hash: B256,
     ) -> impl std::future::Future<Output = Result<Option<Self::Header>, TransportError>> + Send;
 }
 
-/// What applying one provider head did to the tree.
 #[derive(Debug)]
 pub(crate) enum GapOutcome {
-    /// `head` is in the tree. `events` is what a subscriber receives, oldest first.
     Connected { events: Vec<ChainEvent> },
-    /// The tree now contains only the head. `error` is [`ReorgError::DeepReorg`].
     Reseeded { error: ReorgError },
 }
 
-/// Apply `head`, filling missing parents up to the lookback window.
-///
-/// `Err` means the provider failed or returned no header. The tree is unchanged.
 pub(crate) async fn connect<S>(
     arena: &mut ForkArena<S::Header>,
     head: S::Header,
@@ -52,10 +32,122 @@ pub(crate) async fn connect<S>(
     gap_batch: usize,
 ) -> Result<GapOutcome, ReorgError>
 where
-    S: ParentSource + ?Sized,
+    S: ParentSource,
 {
-    let _ = (arena, head, source, lookback, gap_batch);
-    Ok(GapOutcome::Connected { events: Vec::new() })
+    let (event, gaps) = arena.observe_head(head.clone());
+    if gaps.is_empty() {
+        return Ok(GapOutcome::Connected {
+            events: event.into_iter().collect(),
+        });
+    }
+    if lookback == 0 || gap_batch == 0 {
+        return Ok(reseed(arena, head, lookback));
+    }
+
+    let floor = head.number().saturating_sub(lookback as u64);
+    let mut next = gaps[0];
+    let mut fetched = Vec::new();
+
+    while fetched.len() < lookback {
+        let header = match source.fetch(next).await {
+            Ok(Some(header)) => header,
+            Ok(None) => {
+                return Err(ReorgError::Provider(TransportErrorKind::custom_str(
+                    "parent block not found",
+                )));
+            }
+            Err(error) => return Err(ReorgError::Provider(error)),
+        };
+        if header.number() < floor {
+            return Ok(reseed(arena, head, lookback));
+        }
+        let parent = header.parent_hash();
+        let on_floor = header.number() == floor;
+        fetched.push(header);
+        if arena.contains(parent) {
+            return Ok(apply(arena, fetched, head));
+        }
+        if on_floor {
+            return Ok(reseed(arena, head, lookback));
+        }
+        next = parent;
+    }
+
+    Ok(reseed(arena, head, lookback))
+}
+
+fn apply<H>(arena: &mut ForkArena<H>, fetched: Vec<H>, head: H) -> GapOutcome
+where
+    H: Clone + BlockHeader + HeaderHash,
+{
+    let mut events = Vec::new();
+    for header in fetched.into_iter().rev() {
+        record(&mut events, arena.insert(header));
+    }
+    record(&mut events, arena.observe_head(head));
+    GapOutcome::Connected { events }
+}
+
+fn record(
+    events: &mut Vec<ChainEvent>,
+    observed: (Option<ChainEvent>, smallvec::SmallVec<[B256; 8]>),
+) {
+    let (event, gaps) = observed;
+    debug_assert!(
+        gaps.is_empty(),
+        "filled parent is still disconnected: {gaps:?}"
+    );
+    if let Some(event) = event {
+        events.push(event);
+    }
+}
+
+fn reseed<H>(arena: &mut ForkArena<H>, head: H, lookback: usize) -> GapOutcome
+where
+    H: Clone + BlockHeader + HeaderHash,
+{
+    let error = ReorgError::DeepReorg {
+        head: head.hash(),
+        number: head.number(),
+        lookback,
+    };
+    *arena = ForkArena::new(head, lookback);
+    GapOutcome::Reseeded { error }
+}
+
+pub(crate) struct ProviderHeaders<P, N> {
+    provider: P,
+    _network: PhantomData<N>,
+}
+
+impl<P, N> ProviderHeaders<P, N> {
+    pub(crate) fn new(provider: P) -> Self {
+        Self {
+            provider,
+            _network: PhantomData,
+        }
+    }
+}
+
+impl<P, N> ParentSource for ProviderHeaders<P, N>
+where
+    P: alloy_provider::Provider<N> + Clone + Send + 'static,
+    N: alloy_network::Network + Send + Sync + 'static,
+    N::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync + 'static,
+{
+    type Header = N::HeaderResponse;
+
+    fn fetch(
+        &self,
+        hash: B256,
+    ) -> impl std::future::Future<Output = Result<Option<Self::Header>, TransportError>> + Send
+    {
+        let provider = self.provider.clone();
+        async move {
+            let block = provider.get_block_by_hash(hash).await?;
+            Ok(block.map(|block| block.header().clone()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -118,7 +210,7 @@ mod tests {
     }
 
     fn tagged(number: u64, parent: B256, tag: u64) -> Header {
-        let mut header = Header {
+        Header {
             parent_hash: parent,
             ommers_hash: B256::ZERO,
             beneficiary: Default::default(),
@@ -142,8 +234,7 @@ mod tests {
             requests_hash: None,
             block_access_list_hash: None,
             slot_number: None,
-        };
-        header
+        }
     }
 
     fn line(parent: &Header, tags: &[u64]) -> Vec<Header> {
@@ -268,9 +359,8 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_head_is_quiet() {
-        let (mut arena, root, blocks) = canonical(8);
-        let head = blocks[0].clone();
-        let _ = root;
+        let (mut arena, _root, blocks) = canonical(8);
+        let head = blocks[2].clone();
         let source = MapSource::new([]);
         let events = events_of(
             connect(&mut arena, head, &source, 8, 4)
@@ -354,7 +444,6 @@ mod tests {
     #[tokio::test]
     async fn reorg_one_inside_the_window_connects() {
         let (mut arena, _root, blocks) = canonical(3);
-        // Floor for a head at 13 is 10. Ancestor at 11 is one above that floor.
         let ancestor = &blocks[0];
         let side = line(ancestor, &[22]);
         let head = line(&side[0], &[23]).pop().expect("head");
@@ -379,7 +468,6 @@ mod tests {
     #[tokio::test]
     async fn reorg_exactly_at_the_window_connects() {
         let (mut arena, root, blocks) = canonical(3);
-        // Floor for a head at 13 is 10, which is the stored root.
         let side = line(&root, &[21, 22]);
         let head = line(&side[1], &[23]).pop().expect("head");
         assert_eq!(head.number() - 3, root.number());
@@ -437,6 +525,13 @@ mod tests {
             source.fetched()
         );
 
+        let again = events_of(
+            connect(&mut arena, head.clone(), &MapSource::new([]), 3, 2)
+                .await
+                .expect("provider ok"),
+        );
+        assert!(again.is_empty(), "reseeded head seen again: {again:?}");
+
         let extension = line(&head, &[24]).pop().expect("extension");
         let source = MapSource::new([]);
         let events = events_of(
@@ -447,13 +542,6 @@ mod tests {
         assert!(source.fetched().is_empty());
         assert_eq!(events.len(), 1);
         assert_new(&events[0], extension.hash_slow(), 14);
-
-        let again = events_of(
-            connect(&mut arena, head, &MapSource::new([]), 3, 2)
-                .await
-                .expect("provider ok"),
-        );
-        assert!(again.is_empty(), "reseeded head seen again: {again:?}");
     }
 
     #[tokio::test]

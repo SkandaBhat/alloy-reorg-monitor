@@ -27,12 +27,12 @@ pub struct ReorgLayer {
     lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
-    /// How many missing parent headers to fetch at once.
+    /// `0` skips parent fetches. A positive value does not cap the lookback walk.
     gap_batch: usize,
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 headers, buffers 64 events, and fetches 8 parents at a time.
+    /// Returns a layer that keeps 256 headers, buffers 64 events, and sets `gap_batch` to 8.
     pub fn new() -> Self {
         Self {
             lookback: 256,
@@ -53,7 +53,7 @@ impl ReorgLayer {
         self
     }
 
-    /// Fetches up to `batch` missing parents at a time.
+    /// `0` fetches no parents. A positive value does not shorten the lookback walk, because each parent hash comes from the previous header.
     pub fn gap_batch(mut self, batch: usize) -> Self {
         self.gap_batch = batch;
         self

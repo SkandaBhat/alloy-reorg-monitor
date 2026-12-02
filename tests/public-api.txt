@@ -23,6 +23,10 @@ pub fn alloy_reorg_monitor::ChainEvent::serialize<__S>(&self, __S) -> core::resu
 impl<'de> serde_core::de::Deserialize<'de> for alloy_reorg_monitor::ChainEvent
 pub fn alloy_reorg_monitor::ChainEvent::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum alloy_reorg_monitor::ReorgError
+pub alloy_reorg_monitor::ReorgError::DeepReorg
+pub alloy_reorg_monitor::ReorgError::DeepReorg::head: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ReorgError::DeepReorg::lookback: usize
+pub alloy_reorg_monitor::ReorgError::DeepReorg::number: u64
 pub alloy_reorg_monitor::ReorgError::NoGenesis
 pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)
 pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)

@@ -28,9 +28,9 @@ pub enum ReorgError {
 
     /// The parent walk reached the lookback window without a stored ancestor.
     ///
-    /// The window is `lookback` headers behind the provider head.
-    /// A header at `head.number - lookback` is inside the window, including when that difference is zero.
-    /// One header below that line is outside it.
+    /// The window floor is `number.saturating_sub(lookback as u64)`.
+    /// A header at that height is inside the window, including when the floor is zero.
+    /// One header below it is outside the window.
     ///
     /// The detector logs this error and reseeds the tree from `head`.
     /// Monitoring continues. This is not a [`crate::ChainEvent`], because `ancestor` and the two chains are not known.
