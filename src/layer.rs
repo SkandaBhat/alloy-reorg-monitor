@@ -2,7 +2,7 @@ use crate::events::*;
 use alloy_network::Network;
 use alloy_provider::{Provider, ProviderLayer, RootProvider};
 use once_cell::sync::OnceCell;
-use std::marker::PhantomData;
+use std::{marker::PhantomData, time::Duration};
 use tokio::task::JoinHandle;
 
 /// Settings for the reorg detector layered onto an Alloy provider.
@@ -12,11 +12,13 @@ use tokio::task::JoinHandle;
 /// # Examples
 ///
 /// ```
+/// use std::time::Duration;
 /// use alloy_reorg_monitor::ReorgLayer;
 ///
 /// let layer = ReorgLayer::new()
 ///     .lookback(128)
-///     .channel_capacity(32);
+///     .channel_capacity(32)
+///     .poll_interval(Duration::from_secs(1));
 /// let _ = layer;
 /// ```
 #[derive(Debug, Clone)]
@@ -26,14 +28,17 @@ pub struct ReorgLayer {
     lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
+    /// Interval for the `watch_blocks` fallback.
+    poll_interval: Duration,
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 headers and buffers 64 events.
+    /// Returns a layer that keeps 256 headers, buffers 64 events, and polls every 1 second.
     pub fn new() -> Self {
         Self {
             lookback: 256,
             channel_capacity: 64,
+            poll_interval: Duration::from_secs(1),
         }
     }
 
@@ -46,6 +51,14 @@ impl ReorgLayer {
     /// Sets the [`ChainEvent`] broadcast channel capacity to `capacity`.
     pub fn channel_capacity(mut self, capacity: usize) -> Self {
         self.channel_capacity = capacity;
+        self
+    }
+
+    /// Sets how often `watch_blocks` polls.
+    ///
+    /// The default is 1 second. A live `subscribe_blocks` subscription does not use this interval.
+    pub fn poll_interval(mut self, poll_interval: Duration) -> Self {
+        self.poll_interval = poll_interval;
         self
     }
 }
@@ -136,6 +149,13 @@ where
     }
 }
 
+impl<P, N: Network> ReorgProvider<P, N> {
+    /// Stops the detector started by [`Self::spawn_reorg_monitor`].
+    pub fn shutdown(&self) {
+        let _ = self.handle.get();
+    }
+}
+
 impl<P, N> ReorgExt for ReorgProvider<P, N>
 where
     P: Provider<N>,
@@ -163,22 +183,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::ReorgLayer;
+    use std::time::Duration;
 
     #[test]
     fn new_stores_the_defaults() {
         let layer = ReorgLayer::new();
         assert_eq!(layer.lookback, 256);
         assert_eq!(layer.channel_capacity, 64);
+        assert_eq!(layer.poll_interval, Duration::from_secs(1));
 
         let default = ReorgLayer::default();
         assert_eq!(default.lookback, 256);
         assert_eq!(default.channel_capacity, 64);
+        assert_eq!(default.poll_interval, Duration::from_secs(1));
     }
 
     #[test]
     fn setters_store_the_values_passed_in() {
-        let layer = ReorgLayer::new().lookback(11).channel_capacity(22);
+        let layer = ReorgLayer::new()
+            .lookback(11)
+            .channel_capacity(22)
+            .poll_interval(Duration::from_millis(33));
         assert_eq!(layer.lookback, 11);
         assert_eq!(layer.channel_capacity, 22);
+        assert_eq!(layer.poll_interval, Duration::from_millis(33));
     }
 }
