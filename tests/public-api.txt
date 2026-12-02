@@ -5,6 +5,7 @@ pub alloy_reorg_monitor::ChainEvent::DeepReorg::lookback: usize
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::new_tip: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::number: u64
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::old_tip: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::FeedEnded
 pub alloy_reorg_monitor::ChainEvent::Fork
 pub alloy_reorg_monitor::ChainEvent::Fork::competing: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::Fork::new: alloy_primitives::aliases::B256
@@ -32,6 +33,7 @@ pub alloy_reorg_monitor::ReorgError::DeepReorg
 pub alloy_reorg_monitor::ReorgError::DeepReorg::head: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ReorgError::DeepReorg::lookback: usize
 pub alloy_reorg_monitor::ReorgError::DeepReorg::number: u64
+pub alloy_reorg_monitor::ReorgError::FeedEnded
 pub alloy_reorg_monitor::ReorgError::NoGenesis
 pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)
 pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)
@@ -46,6 +48,7 @@ impl alloy_reorg_monitor::ReorgLayer
 pub fn alloy_reorg_monitor::ReorgLayer::channel_capacity(self, usize) -> Self
 pub fn alloy_reorg_monitor::ReorgLayer::lookback(self, usize) -> Self
 pub fn alloy_reorg_monitor::ReorgLayer::new() -> Self
+pub fn alloy_reorg_monitor::ReorgLayer::poll_interval(self, core::time::Duration) -> Self
 impl core::clone::Clone for alloy_reorg_monitor::ReorgLayer
 pub fn alloy_reorg_monitor::ReorgLayer::clone(&self) -> Self
 impl core::default::Default for alloy_reorg_monitor::ReorgLayer
@@ -56,8 +59,12 @@ impl<P, N> alloy_provider::builder::ProviderLayer<P, N> for alloy_reorg_monitor:
 pub type alloy_reorg_monitor::ReorgLayer::Provider = alloy_reorg_monitor::ReorgProvider<P, N>
 pub fn alloy_reorg_monitor::ReorgLayer::layer(&self, P) -> Self::Provider
 pub struct alloy_reorg_monitor::ReorgProvider<P, N: alloy_network::Network>
+impl<P, N: alloy_network::Network> alloy_reorg_monitor::ReorgProvider<P, N>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::shutdown(&self)
 impl<P, N> alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> alloy_reorg_monitor::EventReceiver
+impl<P, N: alloy_network::Network> core::ops::drop::Drop for alloy_reorg_monitor::ReorgProvider<P, N>
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::drop(&mut self)
 impl<P, N> alloy_provider::provider::trait::Provider<N> for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::root(&self) -> &alloy_provider::provider::root::RootProvider<N>
 impl<P, N> alloy_reorg_monitor::ReorgExt for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network

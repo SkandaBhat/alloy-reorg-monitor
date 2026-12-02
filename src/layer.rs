@@ -2,8 +2,8 @@ use crate::events::*;
 use alloy_network::Network;
 use alloy_provider::{Provider, ProviderLayer, RootProvider};
 use once_cell::sync::OnceCell;
-use std::marker::PhantomData;
-use tokio::task::JoinHandle;
+use std::{marker::PhantomData, time::Duration};
+use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
 ///
@@ -12,11 +12,13 @@ use tokio::task::JoinHandle;
 /// # Examples
 ///
 /// ```
+/// use std::time::Duration;
 /// use alloy_reorg_monitor::ReorgLayer;
 ///
 /// let layer = ReorgLayer::new()
 ///     .lookback(128)
-///     .channel_capacity(32);
+///     .channel_capacity(32)
+///     .poll_interval(Duration::from_secs(1));
 /// let _ = layer;
 /// ```
 #[derive(Debug, Clone)]
@@ -26,14 +28,16 @@ pub struct ReorgLayer {
     lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
+    poll_interval: Duration,
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 headers and buffers 64 events.
+    /// Returns a layer that keeps 256 headers, buffers 64 events, and polls every 1 second.
     pub fn new() -> Self {
         Self {
             lookback: 256,
             channel_capacity: 64,
+            poll_interval: Duration::from_secs(1),
         }
     }
 
@@ -48,6 +52,14 @@ impl ReorgLayer {
         self.channel_capacity = capacity;
         self
     }
+
+    /// Sets how often `watch_blocks` polls.
+    ///
+    /// The default is 1 second. A live `subscribe_blocks` subscription does not use this interval.
+    pub fn poll_interval(mut self, poll_interval: Duration) -> Self {
+        self.poll_interval = poll_interval;
+        self
+    }
 }
 
 impl Default for ReorgLayer {
@@ -60,6 +72,12 @@ impl Default for ReorgLayer {
 struct ReorgCfg {
     lookback: usize,
     channel_capacity: usize,
+    poll_interval: Duration,
+}
+
+struct DetectorTask {
+    handle: JoinHandle<()>,
+    stop: watch::Sender<bool>,
 }
 
 /// Alloy provider that can run the reorg detector.
@@ -70,7 +88,7 @@ pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
     event_tx: OnceCell<EventSender>,
-    handle: OnceCell<JoinHandle<()>>,
+    task: OnceCell<DetectorTask>,
     _pd: PhantomData<N>,
 }
 
@@ -80,7 +98,7 @@ impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
             inner: self.inner.clone(),
             cfg: self.cfg.clone(),
             event_tx: self.event_tx.clone(),
-            handle: OnceCell::new(), // Don't clone the handle
+            task: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -100,9 +118,10 @@ where
             cfg: ReorgCfg {
                 lookback: self.lookback,
                 channel_capacity: self.channel_capacity,
+                poll_interval: self.poll_interval,
             },
             event_tx: OnceCell::new(),
-            handle: OnceCell::new(),
+            task: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -114,25 +133,63 @@ where
     N: Network + Send + Sync + 'static,
     N::HeaderResponse: alloy_consensus::BlockHeader + crate::tree::HeaderHash + Clone + Send + Sync,
 {
-    /// Spawn detector exactly once; subsequent calls just clone a receiver.
+    /// Starts the detector on the first call and returns a receiver.
+    /// Later calls return another receiver for the same detector.
+    ///
+    /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
+    /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
+    /// Alloy's WebSocket transport reconnects and resubscribes while its retries last.
+    /// The subscription stream stays open across those reconnects.
+    /// When the stream ends, the detector emits [`ChainEvent::FeedEnded`] and stops.
+    /// It does not call `watch_blocks` on that client.
+    /// [`Self::shutdown`] and dropping this provider stop the task and do not start polling.
     pub fn spawn_reorg_monitor(&self) -> EventReceiver {
         let tx = self.event_tx.get_or_init(|| {
             let (tx, _) = tokio::sync::broadcast::channel(self.cfg.channel_capacity);
             tx
         });
 
-        self.handle.get_or_init(|| {
+        self.task.get_or_init(|| {
+            let (stop_tx, stop_rx) = watch::channel(false);
             let prov = self.inner.clone();
             let cfg = self.cfg.clone();
             let tx_c = tx.clone();
-            tokio::spawn(async move {
-                if let Err(e) = crate::task::run_detector(prov, tx_c, cfg.lookback).await {
+            let handle = tokio::spawn(async move {
+                if let Err(e) =
+                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.poll_interval, stop_rx)
+                        .await
+                {
                     tracing::error!("Reorg detector error: {}", e);
                 }
-            })
+            });
+            DetectorTask {
+                handle,
+                stop: stop_tx,
+            }
         });
 
         tx.subscribe()
+    }
+}
+
+impl<P, N: Network> ReorgProvider<P, N> {
+    /// Stops the detector started by [`Self::spawn_reorg_monitor`].
+    ///
+    /// The provider that called `spawn_reorg_monitor` owns the task. This sets that task's stop
+    /// flag, then aborts it. The task does not start polling. Dropping that provider does the
+    /// same. A clone does not own the task, so dropping a clone leaves the detector running.
+    pub fn shutdown(&self) {
+        let Some(task) = self.task.get() else {
+            return;
+        };
+        let _ = task.stop.send(true);
+        task.handle.abort();
+    }
+}
+
+impl<P, N: Network> Drop for ReorgProvider<P, N> {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -163,22 +220,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::ReorgLayer;
+    use std::time::Duration;
 
     #[test]
     fn new_stores_the_defaults() {
         let layer = ReorgLayer::new();
         assert_eq!(layer.lookback, 256);
         assert_eq!(layer.channel_capacity, 64);
+        assert_eq!(layer.poll_interval, Duration::from_secs(1));
 
         let default = ReorgLayer::default();
         assert_eq!(default.lookback, 256);
         assert_eq!(default.channel_capacity, 64);
+        assert_eq!(default.poll_interval, Duration::from_secs(1));
     }
 
     #[test]
     fn setters_store_the_values_passed_in() {
-        let layer = ReorgLayer::new().lookback(11).channel_capacity(22);
+        let layer = ReorgLayer::new()
+            .lookback(11)
+            .channel_capacity(22)
+            .poll_interval(Duration::from_millis(33));
         assert_eq!(layer.lookback, 11);
         assert_eq!(layer.channel_capacity, 22);
+        assert_eq!(layer.poll_interval, Duration::from_millis(33));
     }
 }

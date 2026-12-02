@@ -15,6 +15,7 @@ use tokio::sync::broadcast;
 /// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
 /// | Shared parent was pruned, and the retained headers still name it | [`Reorg`](Self::Reorg), and `ancestor` is that parent hash |
 /// | Parent walk reaches the lookback floor with no stored ancestor | [`DeepReorg`](Self::DeepReorg) |
+/// | Block subscription ends after transport reconnect retries fail | [`FeedEnded`](Self::FeedEnded) |
 /// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
 ///
 /// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
@@ -108,6 +109,13 @@ pub enum ChainEvent {
         /// Missing parents the walk may fetch, and the number of headers kept behind a tip.
         lookback: usize,
     },
+    /// The block subscription ended and the detector stopped.
+    ///
+    /// Alloy's WebSocket transport reconnects and sends `eth_subscribe` again
+    /// while retries remain. This event is emitted when that stream ends.
+    /// The stream ends after those retries fail. The detector does not call
+    /// `watch_blocks`. The same client cannot serve another request.
+    FeedEnded,
 }
 
 pub(crate) type EventSender = broadcast::Sender<ChainEvent>;
