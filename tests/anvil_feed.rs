@@ -154,6 +154,14 @@ async fn mine(provider: &impl Provider<Ethereum>, blocks: u64) {
         .expect("anvil_mine");
 }
 
+async fn mine_unrecorded(url: &str, blocks: u64) {
+    let provider = ProviderBuilder::new()
+        .connect(url)
+        .await
+        .expect("connect miner");
+    mine(&provider, blocks).await;
+}
+
 fn recorded(methods: &MethodLog) -> Vec<String> {
     methods.lock().unwrap().clone()
 }
@@ -179,9 +187,10 @@ async fn new_block_numbers(events: &mut EventReceiver, count: usize) -> Vec<u64>
     let mut numbers = Vec::new();
     timeout(Duration::from_secs(5), async {
         while numbers.len() < count {
-            match events.recv().await.expect("event channel") {
-                ChainEvent::NewBlock { number, .. } => numbers.push(number),
-                _ => {}
+            if let ChainEvent::NewBlock { number, .. } =
+                events.recv().await.expect("event channel")
+            {
+                numbers.push(number);
             }
         }
     })
@@ -242,6 +251,7 @@ async fn assert_gap_fill<P>(
 }
 
 async fn assert_shutdown<P>(
+    url: &str,
     provider: ReorgProvider<P, Ethereum>,
     methods: MethodLog,
     subscription: bool,
@@ -265,7 +275,7 @@ async fn assert_shutdown<P>(
     let snapshot = recorded(&methods);
     while events.try_recv().is_ok() {}
 
-    mine(&provider, 2).await;
+    mine_unrecorded(url, 2).await;
     tokio::time::sleep(POLL * 3).await;
     assert_eq!(recorded(&methods), snapshot);
     assert!(events.try_recv().is_err());
@@ -300,8 +310,9 @@ async fn http_shutdown_stops_polling() {
         return;
     }
     let anvil = spawn_anvil();
-    let (provider, methods) = connect!(&url("http", anvil.port));
-    assert_shutdown(provider, methods, false).await;
+    let endpoint = url("http", anvil.port);
+    let (provider, methods) = connect!(&endpoint);
+    assert_shutdown(&endpoint, provider, methods, false).await;
 }
 
 #[cfg(feature = "ws")]
@@ -333,6 +344,7 @@ async fn ws_shutdown_does_not_poll() {
         return;
     }
     let anvil = spawn_anvil();
-    let (provider, methods) = connect!(&url("ws", anvil.port));
-    assert_shutdown(provider, methods, true).await;
+    let endpoint = url("ws", anvil.port);
+    let (provider, methods) = connect!(&endpoint);
+    assert_shutdown(&endpoint, provider, methods, true).await;
 }

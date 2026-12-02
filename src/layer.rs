@@ -3,7 +3,7 @@ use alloy_network::Network;
 use alloy_provider::{Provider, ProviderLayer, RootProvider};
 use once_cell::sync::OnceCell;
 use std::{marker::PhantomData, time::Duration};
-use tokio::task::JoinHandle;
+use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
 ///
@@ -73,6 +73,12 @@ impl Default for ReorgLayer {
 struct ReorgCfg {
     lookback: usize,
     channel_capacity: usize,
+    poll_interval: Duration,
+}
+
+struct DetectorTask {
+    handle: JoinHandle<()>,
+    stop: watch::Sender<bool>,
 }
 
 /// Alloy provider that can run the reorg detector.
@@ -83,7 +89,7 @@ pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
     event_tx: OnceCell<EventSender>,
-    handle: OnceCell<JoinHandle<()>>,
+    task: OnceCell<DetectorTask>,
     _pd: PhantomData<N>,
 }
 
@@ -93,7 +99,7 @@ impl<P: Clone, N: Network> Clone for ReorgProvider<P, N> {
             inner: self.inner.clone(),
             cfg: self.cfg.clone(),
             event_tx: self.event_tx.clone(),
-            handle: OnceCell::new(), // Don't clone the handle
+            task: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -113,9 +119,10 @@ where
             cfg: ReorgCfg {
                 lookback: self.lookback,
                 channel_capacity: self.channel_capacity,
+                poll_interval: self.poll_interval,
             },
             event_tx: OnceCell::new(),
-            handle: OnceCell::new(),
+            task: OnceCell::new(),
             _pd: PhantomData,
         }
     }
@@ -134,15 +141,23 @@ where
             tx
         });
 
-        self.handle.get_or_init(|| {
+        self.task.get_or_init(|| {
+            let (stop_tx, stop_rx) = watch::channel(false);
             let prov = self.inner.clone();
             let cfg = self.cfg.clone();
             let tx_c = tx.clone();
-            tokio::spawn(async move {
-                if let Err(e) = crate::task::run_detector(prov, tx_c, cfg.lookback).await {
+            let handle = tokio::spawn(async move {
+                if let Err(e) =
+                    crate::task::run_detector(prov, tx_c, cfg.lookback, cfg.poll_interval, stop_rx)
+                        .await
+                {
                     tracing::error!("Reorg detector error: {}", e);
                 }
-            })
+            });
+            DetectorTask {
+                handle,
+                stop: stop_tx,
+            }
         });
 
         tx.subscribe()
@@ -151,8 +166,22 @@ where
 
 impl<P, N: Network> ReorgProvider<P, N> {
     /// Stops the detector started by [`Self::spawn_reorg_monitor`].
+    ///
+    /// The provider that called `spawn_reorg_monitor` owns the task. This sets that task's stop
+    /// flag, then aborts it. The task does not start polling. Dropping that provider does the
+    /// same. A clone does not own the task, so dropping a clone leaves the detector running.
     pub fn shutdown(&self) {
-        let _ = self.handle.get();
+        let Some(task) = self.task.get() else {
+            return;
+        };
+        let _ = task.stop.send(true);
+        task.handle.abort();
+    }
+}
+
+impl<P, N: Network> Drop for ReorgProvider<P, N> {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

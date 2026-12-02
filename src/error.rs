@@ -22,8 +22,8 @@ pub enum ReorgError {
     #[error("genesis block not found")]
     NoGenesis,
 
-    /// Subscribing to new block hashes failed.
-    #[error("failed to subscribe to new blocks: {0}")]
+    /// `watch_blocks` failed before polling could start.
+    #[error("failed to watch new blocks: {0}")]
     WatchBlocks(#[source] TransportError),
 
     /// The parent walk reached the lookback window without a stored ancestor.
