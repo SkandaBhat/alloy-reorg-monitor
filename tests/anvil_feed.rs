@@ -1,9 +1,3 @@
-//! Feed selection against a local anvil node.
-//!
-//! HTTP polls with `watch_blocks`. WebSocket subscribes with `subscribe_blocks`.
-//! Blocks mined before the feed starts are filled by the parent walk.
-//! `shutdown` stops the task and does not start the other feed.
-
 use alloy_consensus::BlockHeader;
 use alloy_json_rpc::{RequestPacket, ResponsePacket};
 use alloy_network::{Ethereum, Network};

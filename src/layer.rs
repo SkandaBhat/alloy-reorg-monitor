@@ -28,7 +28,6 @@ pub struct ReorgLayer {
     lookback: usize,
     /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
-    /// Interval for the `watch_blocks` fallback.
     poll_interval: Duration,
 }
 
