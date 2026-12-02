@@ -96,7 +96,6 @@ impl Drop for DetectorTask {
     }
 }
 
-/// Sender and detector task shared by every clone of a [`ReorgProvider`].
 struct Monitor {
     events: OnceLock<EventSender>,
     task: OnceLock<DetectorTask>,
@@ -104,11 +103,9 @@ struct Monitor {
 
 /// Alloy provider that runs one reorg detector, shared by every clone.
 ///
-/// [`Self::spawn_reorg_monitor`] starts that detector on the first call.
 /// A later call on this provider or a clone returns another receiver for the same detector.
 /// [`Self::shutdown`] on any clone stops it.
 /// The detector also stops when the last clone is dropped.
-/// [`ReorgExt::subscribe_reorgs`] attaches another receiver after the detector has started.
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
@@ -158,9 +155,9 @@ where
     N: Network + Send + Sync + 'static,
     N::HeaderResponse: alloy_consensus::BlockHeader + crate::tree::HeaderHash + Clone + Send + Sync,
 {
-    /// Starts the detector on the first call and returns a receiver.
+    /// Returns a receiver for this provider's detector.
     ///
-    /// Later calls, including calls on clones, return another receiver for that same detector.
+    /// The first call starts the detector. Later calls, including calls on clones, return another receiver for that same detector.
     /// A call after [`Self::shutdown`] returns a receiver for the stopped detector and does not start another.
     ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
@@ -208,10 +205,8 @@ where
 impl<P, N: Network> ReorgProvider<P, N> {
     /// Stops the detector started by [`Self::spawn_reorg_monitor`] on this provider or any clone.
     ///
-    /// This sets the task's stop flag, then aborts it. The task does not start polling.
-    /// A later [`Self::spawn_reorg_monitor`] returns a receiver for that stopped detector and does not start another.
+    /// The task does not start polling.
     /// Dropping one clone leaves the detector running. Dropping the last clone stops it the same way.
-    /// Calling this before the detector has started does nothing.
     pub fn shutdown(&self) {
         let Some(task) = self.monitor.task.get() else {
             return;
@@ -244,7 +239,6 @@ where
     }
 
     // Default `Provider` bodies call `root()` and skip overrides on `inner`.
-    // Forward the send and fill methods, the same set as `AnvilProvider`.
 
     async fn send_raw_transaction(
         &self,
