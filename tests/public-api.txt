@@ -5,6 +5,7 @@ pub alloy_reorg_monitor::ChainEvent::DeepReorg::lookback: usize
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::new_tip: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::number: u64
 pub alloy_reorg_monitor::ChainEvent::DeepReorg::old_tip: alloy_primitives::aliases::B256
+pub alloy_reorg_monitor::ChainEvent::FeedEnded
 pub alloy_reorg_monitor::ChainEvent::Fork
 pub alloy_reorg_monitor::ChainEvent::Fork::competing: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ChainEvent::Fork::new: alloy_primitives::aliases::B256
@@ -32,6 +33,7 @@ pub alloy_reorg_monitor::ReorgError::DeepReorg
 pub alloy_reorg_monitor::ReorgError::DeepReorg::head: alloy_primitives::aliases::B256
 pub alloy_reorg_monitor::ReorgError::DeepReorg::lookback: usize
 pub alloy_reorg_monitor::ReorgError::DeepReorg::number: u64
+pub alloy_reorg_monitor::ReorgError::FeedEnded
 pub alloy_reorg_monitor::ReorgError::NoGenesis
 pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)
 pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)

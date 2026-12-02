@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `ReorgLayer::poll_interval` sets the `watch_blocks` interval. The default is 1 second. A live `subscribe_blocks` subscription ignores it.
 - `ReorgProvider::shutdown` stops the detector. Dropping the provider that spawned it does the same. Neither starts polling.
-- Providers with a pubsub frontend use `subscribe_blocks`. A subscription that ends falls back to `watch_blocks` and does not resubscribe. Providers without pubsub poll from the start.
+- Providers with a pubsub frontend use `subscribe_blocks`. Providers without pubsub poll from the start.
+- `ChainEvent::FeedEnded` and `ReorgError::FeedEnded` when a block subscription ends. Alloy's WebSocket transport reconnects and resubscribes while its retries last. The stream stays open across those reconnects. When it ends, the detector emits the event, logs the error, and stops. It does not call `watch_blocks`.
 - `ReorgError::DeepReorg` when a parent walk reaches the lookback window without a stored ancestor. The detector logs it, reseeds from that head, and keeps monitoring.
 - `ChainEvent::DeepReorg` for that head. It carries the previous canonical tip, the new head, and the lookback bound.
 

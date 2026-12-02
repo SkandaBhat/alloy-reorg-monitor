@@ -24,6 +24,7 @@ fn listing_names_the_root_items() {
         "pub alloy_reorg_monitor::ChainEvent::DeepReorg::new_tip: alloy_primitives::aliases::B256",
         "pub alloy_reorg_monitor::ChainEvent::DeepReorg::number: u64",
         "pub alloy_reorg_monitor::ChainEvent::DeepReorg::lookback: usize",
+        "pub alloy_reorg_monitor::ChainEvent::FeedEnded",
         "pub alloy_reorg_monitor::ReorgError::DeepReorg",
         "pub alloy_reorg_monitor::ReorgError::DeepReorg::head: alloy_primitives::aliases::B256",
         "pub alloy_reorg_monitor::ReorgError::DeepReorg::lookback: usize",
@@ -31,6 +32,7 @@ fn listing_names_the_root_items() {
         "pub alloy_reorg_monitor::ReorgError::Provider(alloy_transport::error::TransportError)",
         "pub alloy_reorg_monitor::ReorgError::NoGenesis",
         "pub alloy_reorg_monitor::ReorgError::WatchBlocks(alloy_transport::error::TransportError)",
+        "pub alloy_reorg_monitor::ReorgError::FeedEnded",
     ] {
         assert!(
             PUBLIC_API.contains(item),

@@ -138,7 +138,10 @@ where
     ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
     /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
-    /// If the subscription stream ends, the detector polls from then on and does not subscribe again.
+    /// Alloy's WebSocket transport reconnects and resubscribes while its retries last.
+    /// The subscription stream stays open across those reconnects.
+    /// When the stream ends, the detector emits [`ChainEvent::FeedEnded`] and stops.
+    /// It does not call `watch_blocks` on that client.
     /// [`Self::shutdown`] and dropping this provider stop the task and do not start polling.
     pub fn spawn_reorg_monitor(&self) -> EventReceiver {
         let tx = self.event_tx.get_or_init(|| {

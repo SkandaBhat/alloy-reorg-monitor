@@ -56,10 +56,8 @@ where
                                     if *stop.borrow() {
                                         return Ok(());
                                     }
-                                    tracing::warn!(
-                                        "block subscription ended, polling for new blocks"
-                                    );
-                                    break;
+                                    let _ = event_tx.send(ChainEvent::FeedEnded);
+                                    return Err(ReorgError::FeedEnded);
                                 }
                             }
                         }

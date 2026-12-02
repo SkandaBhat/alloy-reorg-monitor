@@ -28,8 +28,14 @@
 //! The detector follows new heads with `subscribe_blocks` when the provider client
 //! exposes a pubsub frontend. Otherwise it polls with `watch_blocks` at
 //! [`ReorgLayer::poll_interval`]. A live subscription ignores that interval.
-//! When the subscription stream ends, the detector logs a warning and polls with
-//! `watch_blocks`. It does not open another subscription.
+//! Alloy's WebSocket transport reconnects and sends `eth_subscribe` again while
+//! its retries remain. The subscription stream stays open across those reconnects.
+//! When the stream ends, the detector emits [`ChainEvent::FeedEnded`], logs
+//! [`ReorgError::FeedEnded`], and stops. It does not call `watch_blocks`.
+//! That client cannot serve another request.
+//! A failed `subscribe_blocks` other than `PubsubUnavailable` is logged, and the
+//! detector then polls. `PubsubUnavailable`, or a client with no pubsub frontend,
+//! polls from the start.
 //! [`ReorgProvider::shutdown`] and dropping the provider that spawned the detector
 //! stop the task. That stop does not start polling.
 //!

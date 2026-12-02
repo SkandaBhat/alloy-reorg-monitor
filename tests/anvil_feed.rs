@@ -95,8 +95,12 @@ fn anvil_available() -> bool {
 }
 
 fn spawn_anvil() -> Anvil {
+    spawn_anvil_on(0)
+}
+
+fn spawn_anvil_on(requested: u16) -> Anvil {
     let mut child = Command::new("anvil")
-        .args(["--host", "127.0.0.1", "--port", "0"])
+        .args(["--host", "127.0.0.1", "--port", &requested.to_string()])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -116,12 +120,22 @@ fn spawn_anvil() -> Anvil {
     });
     let port = rx
         .recv_timeout(Duration::from_secs(10))
-        .expect("anvil listening port");
+        .unwrap_or_else(|_| panic!("anvil did not listen on {requested}"));
+    assert!(
+        requested == 0 || port == requested,
+        "anvil listened on {port}, requested {requested}"
+    );
     Anvil { child, port }
 }
 
 fn url(scheme: &str, port: u16) -> String {
     format!("{scheme}://127.0.0.1:{port}")
+}
+
+#[cfg(feature = "ws")]
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    listener.local_addr().expect("local addr").port()
 }
 
 macro_rules! connect {
@@ -345,4 +359,117 @@ async fn ws_shutdown_does_not_poll() {
     let endpoint = url("ws", anvil.port);
     let (provider, methods) = connect!(&endpoint);
     assert_shutdown(&endpoint, provider, methods, true).await;
+}
+
+#[cfg(feature = "ws")]
+async fn connect_ws(
+    port: u16,
+    max_retries: u32,
+    retry_interval: Duration,
+) -> (
+    ReorgProvider<impl Provider<Ethereum> + Clone + 'static, Ethereum>,
+    MethodLog,
+) {
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let ws = alloy_provider::WsConnect::new(url("ws", port))
+        .with_max_retries(max_retries)
+        .with_retry_interval(retry_interval)
+        .with_keepalive_interval(Duration::from_millis(200));
+    let client = ClientBuilder::default()
+        .layer(RecordLayer {
+            methods: Arc::clone(&methods),
+        })
+        .ws(ws)
+        .await
+        .expect("connect");
+    let provider = ReorgLayer::new()
+        .poll_interval(POLL)
+        .layer(ProviderBuilder::new().connect_client(client));
+    (provider, methods)
+}
+
+#[cfg(feature = "ws")]
+async fn next_event(events: &mut EventReceiver) -> ChainEvent {
+    timeout(Duration::from_secs(8), events.recv())
+        .await
+        .expect("timed out waiting for an event")
+        .expect("event channel")
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_subscription_resumes_after_anvil_restarts_on_the_same_port() {
+    if !anvil_available() {
+        return;
+    }
+    let port = free_port();
+    let anvil = spawn_anvil_on(port);
+    let (provider, methods) = connect_ws(port, 30, Duration::from_millis(50)).await;
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, "eth_subscribe").await;
+    mine(&provider, 1).await;
+    let numbers = new_block_numbers(&mut events, 1).await;
+    assert_eq!(numbers, vec![1]);
+
+    drop(anvil);
+    let _anvil = spawn_anvil_on(port);
+    let event = timeout(Duration::from_secs(8), async {
+        loop {
+            mine_unrecorded(&url("http", port), 1).await;
+            tokio::select! {
+                event = events.recv() => {
+                    return event.expect("event channel");
+                }
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "timed out waiting for a block after restart, methods: {:?}",
+            recorded(&methods)
+        )
+    });
+    assert!(
+        !matches!(event, ChainEvent::FeedEnded),
+        "subscription ended instead of resuming: {event:?}, methods: {:?}",
+        recorded(&methods)
+    );
+    let seen = recorded(&methods);
+    assert!(
+        !has_method(&seen, "eth_newBlockFilter"),
+        "resumed feed polled: {seen:?}"
+    );
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_dead_socket_emits_feed_ended_and_does_not_poll() {
+    if !anvil_available() {
+        return;
+    }
+    let port = free_port();
+    let anvil = spawn_anvil_on(port);
+    let (provider, methods) = connect_ws(port, 1, Duration::from_millis(50)).await;
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, "eth_subscribe").await;
+    mine(&provider, 1).await;
+    let numbers = new_block_numbers(&mut events, 1).await;
+    assert_eq!(numbers, vec![1]);
+
+    drop(anvil);
+    let event = next_event(&mut events).await;
+    assert!(
+        matches!(event, ChainEvent::FeedEnded),
+        "expected FeedEnded, got {event:?}"
+    );
+    let snapshot = recorded(&methods);
+    assert!(
+        !has_method(&snapshot, "eth_newBlockFilter"),
+        "dead client was polled: {snapshot:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(recorded(&methods), snapshot);
+    assert!(events.try_recv().is_err());
 }

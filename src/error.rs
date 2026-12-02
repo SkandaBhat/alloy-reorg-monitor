@@ -5,7 +5,7 @@ use thiserror::Error;
 /// Failure from the reorg detector.
 ///
 /// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this with `tracing` and does not return it.
-/// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], and [`Self::WatchBlocks`] stop the detector.
+/// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], [`Self::WatchBlocks`], and [`Self::FeedEnded`] stop the detector.
 /// [`Self::DeepReorg`] is logged, [`crate::ChainEvent::DeepReorg`] is emitted, the tree is reseeded from that head, and the detector keeps running.
 /// A new variant can be added without a breaking change.
 #[derive(Debug, Error)]
@@ -25,6 +25,13 @@ pub enum ReorgError {
     /// `watch_blocks` failed before polling could start.
     #[error("failed to watch new blocks: {0}")]
     WatchBlocks(#[source] TransportError),
+
+    /// The block subscription ended after the transport stopped reconnecting.
+    ///
+    /// The detector emits [`crate::ChainEvent::FeedEnded`] and stops.
+    /// It does not call `watch_blocks`. The same client cannot serve another request.
+    #[error("block subscription ended")]
+    FeedEnded,
 
     /// The parent walk reached the lookback window without a stored ancestor.
     ///
@@ -69,6 +76,13 @@ mod tests {
         let err = ReorgError::WatchBlocks(TransportErrorKind::custom_str("filter dropped"));
         assert!(err.to_string().contains("filter dropped"));
         assert!(err.source().is_some());
+    }
+
+    #[test]
+    fn feed_ended_stops_without_a_source() {
+        let err = ReorgError::FeedEnded;
+        assert_eq!(err.to_string(), "block subscription ended");
+        assert!(err.source().is_none());
     }
 
     #[test]
