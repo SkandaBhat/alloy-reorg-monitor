@@ -9,7 +9,7 @@ use alloy_rpc_types::{eth::erc4337::TransactionConditional, FillTransaction};
 use alloy_transport::TransportResult;
 use std::{
     marker::PhantomData,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinHandle};
@@ -96,15 +96,29 @@ impl Drop for DetectorTask {
     }
 }
 
+enum Phase {
+    Idle,
+    Running {
+        events: EventSender,
+        task: DetectorTask,
+    },
+    Stopped,
+}
+
 struct Monitor {
-    events: OnceLock<EventSender>,
-    task: OnceLock<DetectorTask>,
+    phase: Mutex<Phase>,
+}
+
+fn lock_phase(phase: &Mutex<Phase>) -> MutexGuard<'_, Phase> {
+    phase
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Alloy provider that runs one reorg detector, shared by every clone.
 ///
-/// A later call on this provider or a clone returns another receiver for the same detector.
-/// [`Self::shutdown`] on any clone stops it.
+/// A later [`Self::spawn_reorg_monitor`] on this provider or a clone returns another receiver for the same detector.
+/// [`Self::shutdown`] on any clone stops it permanently. A later spawn returns [`crate::DetectorStopped`].
 /// The detector also stops when the last clone is dropped.
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
@@ -141,8 +155,7 @@ where
                 poll_interval: self.poll_interval,
             },
             monitor: Arc::new(Monitor {
-                events: OnceLock::new(),
-                task: OnceLock::new(),
+                phase: Mutex::new(Phase::Idle),
             }),
             _pd: PhantomData,
         }
@@ -157,8 +170,11 @@ where
 {
     /// Returns a receiver for this provider's detector.
     ///
-    /// The first call starts the detector. Later calls, including calls on clones, return another receiver for that same detector.
-    /// A call after [`Self::shutdown`] returns a receiver for the stopped detector and does not start another.
+    /// The first call starts the detector and returns [`Ok`].
+    /// A later call on this provider or a clone returns [`Ok`] with another receiver for that same detector.
+    /// [`Self::shutdown`] stops the detector permanently. A task that has already finished is stopped too.
+    /// A later call then returns [`Err`] with [`crate::DetectorStopped`] and does not start another detector.
+    /// Apply `ReorgLayer::layer` again when you want a new detector.
     ///
     /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
     /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
@@ -168,51 +184,51 @@ where
     /// It does not call `watch_blocks` on that client.
     /// [`Self::shutdown`] on this provider or any clone stops the task and does not start polling.
     /// Dropping one clone leaves the task running. Dropping the last clone stops it.
-    pub fn spawn_reorg_monitor(&self) -> EventReceiver {
-        let capacity = self.cfg.channel_capacity;
-        let cfg = self.cfg.clone();
-        let inner = self.inner.clone();
-        let monitor = &self.monitor;
-        let tx = monitor
-            .events
-            .get_or_init(|| {
-                let (tx, _) = tokio::sync::broadcast::channel(capacity);
-                tx
-            })
-            .clone();
+    /// Shutdown and the last drop do not emit [`ChainEvent::FeedEnded`].
+    /// A receiver you already hold then ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
+    pub fn spawn_reorg_monitor(&self) -> Result<EventReceiver, crate::DetectorStopped> {
+        let mut phase = lock_phase(&self.monitor.phase);
+        match &mut *phase {
+            Phase::Stopped => return Err(crate::DetectorStopped),
+            Phase::Running { task, .. } if task.handle.is_finished() => {
+                return Err(crate::DetectorStopped);
+            }
+            Phase::Running { events, .. } => return Ok(events.subscribe()),
+            Phase::Idle => {}
+        }
 
-        monitor.task.get_or_init(|| {
-            let (stop_tx, stop_rx) = watch::channel(false);
-            let tx_c = tx.clone();
-            let handle = tokio::spawn(async move {
-                if let Err(e) =
-                    crate::task::run_detector(inner, tx_c, cfg.lookback, cfg.poll_interval, stop_rx)
-                        .await
-                {
-                    tracing::error!("Reorg detector error: {}", e);
-                }
-            });
-            DetectorTask {
-                handle,
-                stop: stop_tx,
+        let (events, _) = tokio::sync::broadcast::channel(self.cfg.channel_capacity);
+        let (stop, stop_rx) = watch::channel(false);
+        let tx = events.clone();
+        let inner = self.inner.clone();
+        let lookback = self.cfg.lookback;
+        let poll_interval = self.cfg.poll_interval;
+        let handle = tokio::spawn(async move {
+            if let Err(error) =
+                crate::task::run_detector(inner, tx, lookback, poll_interval, stop_rx).await
+            {
+                tracing::error!("Reorg detector error: {error}");
             }
         });
-
-        tx.subscribe()
+        let receiver = events.subscribe();
+        *phase = Phase::Running {
+            events,
+            task: DetectorTask { handle, stop },
+        };
+        Ok(receiver)
     }
 }
 
 impl<P, N: Network> ReorgProvider<P, N> {
-    /// Stops the detector started by [`Self::spawn_reorg_monitor`] on this provider or any clone.
+    /// Stops the detector for the rest of this provider's life.
     ///
-    /// The task does not start polling.
+    /// Any clone can call this. The task does not start polling, and it does not emit [`ChainEvent::FeedEnded`].
+    /// A receiver you already hold ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
+    /// A later [`Self::spawn_reorg_monitor`] returns [`crate::DetectorStopped`], including when this is called before the first spawn.
     /// Dropping one clone leaves the detector running. Dropping the last clone stops it the same way.
     pub fn shutdown(&self) {
-        let Some(task) = self.monitor.task.get() else {
-            return;
-        };
-        let _ = task.stop.send(true);
-        task.handle.abort();
+        let mut phase = lock_phase(&self.monitor.phase);
+        *phase = Phase::Stopped;
     }
 }
 
@@ -222,7 +238,13 @@ where
     N: Network,
 {
     fn subscribe_reorgs(&self) -> Option<EventReceiver> {
-        self.monitor.events.get().map(|tx| tx.subscribe())
+        let phase = lock_phase(&self.monitor.phase);
+        match &*phase {
+            Phase::Running { events, task } if !task.handle.is_finished() => {
+                Some(events.subscribe())
+            }
+            _ => None,
+        }
     }
 }
 

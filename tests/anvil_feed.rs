@@ -2,9 +2,9 @@ use alloy_consensus::BlockHeader;
 use alloy_json_rpc::{RequestPacket, ResponsePacket};
 use alloy_network::{Ethereum, Network, TransactionBuilder};
 use alloy_primitives::{B256, U256, U64};
-use alloy_provider::{Provider, ProviderBuilder, ProviderLayer};
+use alloy_provider::{Provider, ProviderBuilder, ProviderLayer, RootProvider};
 use alloy_reorg_monitor::{
-    ChainEvent, EventReceiver, HeaderHash, ReorgExt, ReorgLayer, ReorgProvider,
+    ChainEvent, DetectorStopped, EventReceiver, HeaderHash, ReorgExt, ReorgLayer, ReorgProvider,
 };
 use alloy_rpc_client::ClientBuilder;
 use alloy_rpc_types::TransactionRequest;
@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tokio::sync::broadcast::error::TryRecvError;
 use tokio::time::timeout;
 
 const POLL: Duration = Duration::from_millis(100);
@@ -231,7 +232,7 @@ async fn assert_new_block<P>(
     P: Provider<Ethereum> + Clone + Send + 'static,
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     let ready = if subscription {
         "eth_subscribe"
     } else {
@@ -260,7 +261,7 @@ async fn assert_gap_fill<P>(
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
     mine(&provider, 3).await;
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     let ready = if subscription {
         "eth_subscribe"
     } else {
@@ -288,7 +289,7 @@ async fn assert_shutdown<P>(
     P: Provider<Ethereum> + Clone + Send + 'static,
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     let ready = if subscription {
         "eth_subscribe"
     } else {
@@ -300,14 +301,13 @@ async fn assert_shutdown<P>(
     assert_eq!(numbers, vec![1]);
 
     provider.shutdown();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until_closed(&mut events).await;
     let snapshot = recorded(&methods);
-    while events.try_recv().is_ok() {}
 
     mine_unrecorded(url, 2).await;
     tokio::time::sleep(POLL * 3).await;
     assert_eq!(recorded(&methods), snapshot);
-    assert!(events.try_recv().is_err());
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Closed)));
     if subscription {
         assert!(!has_method(&snapshot, "eth_newBlockFilter"), "{snapshot:?}");
     }
@@ -422,7 +422,7 @@ async fn ws_subscription_resumes_after_anvil_restarts_on_the_same_port() {
     let port = free_port();
     let anvil = spawn_anvil_on(port);
     let (provider, methods) = connect_ws(port, 30, Duration::from_millis(50)).await;
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, "eth_subscribe").await;
     mine(&provider, 1).await;
     let numbers = new_block_numbers(&mut events, 1).await;
@@ -469,7 +469,7 @@ async fn ws_dead_socket_emits_feed_ended_and_does_not_poll() {
     let port = free_port();
     let anvil = spawn_anvil_on(port);
     let (provider, methods) = connect_ws(port, 1, Duration::from_millis(50)).await;
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, "eth_subscribe").await;
     mine(&provider, 1).await;
     let numbers = new_block_numbers(&mut events, 1).await;
@@ -585,7 +585,7 @@ async fn assert_one_block_reorg<P>(
     P: Provider<Ethereum> + Clone + Send + 'static,
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, ready_method(subscription)).await;
 
     mine(control, 1).await;
@@ -635,7 +635,7 @@ async fn assert_three_block_reorg<P>(
     P: Provider<Ethereum> + Clone + Send + 'static,
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, ready_method(subscription)).await;
 
     mine(control, 1).await;
@@ -701,7 +701,7 @@ async fn assert_reorg_past_pruned_ancestor<P>(
     let old_tip_height = snapshot_above_genesis + blocks_that_drop_the_snapshot;
     let new_head_height = snapshot_above_genesis + 1;
 
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, ready_method(subscription)).await;
 
     for number in 1..=snapshot_above_genesis {
@@ -771,7 +771,7 @@ async fn assert_past_lookback<P>(
     mine(control, premined).await;
     let genesis = hash_at(control, 0).await;
 
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, ready_method(subscription)).await;
     mine(control, 1).await;
 
@@ -813,7 +813,7 @@ async fn assert_plain_mining<P>(
     P: Provider<Ethereum> + Clone + Send + 'static,
     <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
 {
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, ready_method(subscription)).await;
     let count = 5u64;
     mine(control, count).await;
@@ -942,14 +942,14 @@ async fn http_clones_share_one_block_filter() {
     let anvil = spawn_anvil();
     let (provider, methods) = connect!(&url("http", anvil.port));
     let early = provider.clone();
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     assert!(
         early.subscribe_reorgs().is_some(),
         "a clone made before spawn did not see the channel"
     );
-    let mut early_events = early.spawn_reorg_monitor();
+    let mut early_events = early.spawn_reorg_monitor().expect("spawn detector");
     let late = provider.clone();
-    let mut late_events = late.spawn_reorg_monitor();
+    let mut late_events = late.spawn_reorg_monitor().expect("spawn detector");
 
     wait_for_method(&methods, "eth_newBlockFilter").await;
     tokio::time::sleep(POLL * 3).await;
@@ -988,20 +988,24 @@ async fn http_shutdown_on_a_clone_stops_polling() {
     let endpoint = url("http", anvil.port);
     let (provider, methods) = connect!(&endpoint);
     let clone = provider.clone();
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, "eth_newBlockFilter").await;
     mine(&provider, 1).await;
     assert_eq!(new_block_numbers(&mut events, 1).await, vec![1]);
 
     clone.shutdown();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_until_closed(&mut events).await;
     let snapshot = recorded(&methods);
-    while events.try_recv().is_ok() {}
 
     mine_unrecorded(&endpoint, 2).await;
     tokio::time::sleep(POLL * 3).await;
     assert_eq!(recorded(&methods), snapshot);
-    assert!(events.try_recv().is_err());
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Closed)));
+    assert!(
+        matches!(provider.spawn_reorg_monitor(), Err(DetectorStopped)),
+        "shutdown must not leave a spawn that hangs"
+    );
+    assert!(provider.subscribe_reorgs().is_none());
 }
 
 #[tokio::test]
@@ -1013,7 +1017,7 @@ async fn http_detector_runs_until_the_last_clone_drops() {
     let endpoint = url("http", anvil.port);
     let (provider, methods) = connect!(&endpoint);
     let kept = provider.clone();
-    let mut events = provider.spawn_reorg_monitor();
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
     wait_for_method(&methods, "eth_newBlockFilter").await;
 
     drop(provider);
@@ -1039,6 +1043,7 @@ async fn http_detector_runs_until_the_last_clone_drops() {
         snapshot,
         "detector kept calling the provider after the last clone dropped"
     );
+    wait_until_closed(&mut events).await;
 }
 
 #[tokio::test]
@@ -1091,4 +1096,253 @@ async fn ws_plain_mining_emits_only_new_blocks() {
     let (provider, methods) = connect!(&url("ws", anvil.port));
     let control = control_provider(anvil.port).await;
     assert_plain_mining(provider, methods, &control, true).await;
+}
+
+async fn wait_until_closed(events: &mut EventReceiver) {
+    timeout(Duration::from_secs(2), async {
+        loop {
+            match events.try_recv() {
+                Err(TryRecvError::Closed) => return,
+                Ok(ChainEvent::FeedEnded) => panic!("stop emitted FeedEnded"),
+                Ok(_) | Err(TryRecvError::Empty) | Err(TryRecvError::Lagged(_)) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        }
+    })
+    .await
+    .expect("receiver stayed open");
+}
+
+#[derive(Clone)]
+struct TaskProbe<P> {
+    inner: P,
+    #[allow(dead_code)]
+    alive: Arc<()>,
+}
+
+#[async_trait::async_trait]
+impl<P, N> Provider<N> for TaskProbe<P>
+where
+    P: Provider<N>,
+    N: Network,
+{
+    fn root(&self) -> &RootProvider<N> {
+        self.inner.root()
+    }
+}
+
+fn assert_drop_returns(drop_provider: impl FnOnce() + Send + 'static) {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(drop_provider));
+        let _ = done_tx.send(result);
+    });
+    match done_rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(Ok(())) => {}
+        Ok(Err(payload)) => {
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("non-string payload");
+            panic!("drop panicked: {message}");
+        }
+        Err(_) => panic!("drop blocked"),
+    }
+}
+
+#[tokio::test]
+async fn finished_detector_does_not_restart() {
+    let provider = ReorgLayer::new().layer(
+        ProviderBuilder::new()
+            .disable_recommended_fillers()
+            .connect_mocked_client(alloy_transport::mock::Asserter::new()),
+    );
+    let mut events = provider.spawn_reorg_monitor().expect("spawn detector");
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if matches!(provider.spawn_reorg_monitor(), Err(DetectorStopped)) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a finished detector still accepted spawn");
+    assert!(provider.subscribe_reorgs().is_none());
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[tokio::test]
+async fn http_shutdown_before_spawn_does_not_poll() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    provider.shutdown();
+    assert!(matches!(
+        provider.spawn_reorg_monitor(),
+        Err(DetectorStopped)
+    ));
+    tokio::time::sleep(POLL * 3).await;
+    assert_eq!(count_method(&recorded(&methods), "eth_newBlockFilter"), 0);
+    assert!(provider.subscribe_reorgs().is_none());
+}
+
+#[tokio::test]
+async fn http_concurrent_spawns_open_one_filter() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        let provider = provider.clone();
+        tasks.push(tokio::spawn(async move {
+            provider.spawn_reorg_monitor().expect("spawn detector")
+        }));
+    }
+    for task in tasks {
+        task.await.expect("spawn task");
+    }
+    wait_for_method(&methods, "eth_newBlockFilter").await;
+    tokio::time::sleep(POLL * 3).await;
+    let seen = recorded(&methods);
+    assert_eq!(
+        count_method(&seen, "eth_newBlockFilter"),
+        1,
+        "concurrent spawns started more than one detector: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn http_shutdown_racing_spawn_stays_stopped() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let (provider, methods) = connect!(&url("http", anvil.port));
+    let starter = provider.clone();
+    let stopper = provider.clone();
+    let spawn_task = tokio::spawn(async move {
+        for _ in 0..32 {
+            let _ = starter.spawn_reorg_monitor();
+            tokio::task::yield_now().await;
+        }
+    });
+    let stop_task = tokio::spawn(async move {
+        for _ in 0..32 {
+            stopper.shutdown();
+            tokio::task::yield_now().await;
+        }
+    });
+    spawn_task.await.expect("spawner");
+    stop_task.await.expect("stopper");
+
+    assert!(matches!(
+        provider.spawn_reorg_monitor(),
+        Err(DetectorStopped)
+    ));
+    assert!(provider.subscribe_reorgs().is_none());
+    let seen = recorded(&methods);
+    assert!(
+        count_method(&seen, "eth_newBlockFilter") <= 1,
+        "racing clones started more than one detector: {seen:?}"
+    );
+    tokio::time::sleep(POLL * 3).await;
+    assert_eq!(
+        recorded(&methods),
+        seen,
+        "a spawn after shutdown kept polling"
+    );
+}
+
+#[test]
+fn last_drop_outside_the_runtime_finishes_the_task() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let endpoint = url("http", anvil.port);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    let (provider, weak, methods) = rt.block_on(async {
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        let client = ClientBuilder::default()
+            .layer(RecordLayer {
+                methods: Arc::clone(&methods),
+            })
+            .connect(&endpoint)
+            .await
+            .expect("connect");
+        let alive = Arc::new(());
+        let weak = Arc::downgrade(&alive);
+        let provider = ReorgLayer::new().poll_interval(POLL).layer(TaskProbe {
+            inner: ProviderBuilder::new().connect_client(client),
+            alive,
+        });
+        let events = provider.spawn_reorg_monitor().expect("spawn detector");
+        wait_for_method(&methods, "eth_newBlockFilter").await;
+        drop(events);
+        (provider, weak, methods)
+    });
+    assert!(
+        weak.strong_count() >= 2,
+        "detector task did not retain the provider"
+    );
+
+    assert_drop_returns(move || drop(provider));
+    rt.block_on(async {
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    });
+    assert_eq!(
+        weak.strong_count(),
+        0,
+        "detector task still holds the provider after the last drop"
+    );
+    assert_eq!(
+        rt.metrics().num_alive_tasks(),
+        0,
+        "detector task is still running"
+    );
+
+    let snapshot = recorded(&methods);
+    rt.block_on(async {
+        mine_unrecorded(&endpoint, 1).await;
+        tokio::time::sleep(POLL * 3).await;
+    });
+    assert_eq!(
+        recorded(&methods),
+        snapshot,
+        "provider saw RPCs after the last clone dropped"
+    );
+}
+
+#[test]
+fn drop_after_the_runtime_is_gone_does_not_panic() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let endpoint = url("http", anvil.port);
+    let provider = {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let (provider, methods) = connect!(&endpoint);
+            let _events = provider.spawn_reorg_monitor().expect("spawn detector");
+            wait_for_method(&methods, "eth_newBlockFilter").await;
+            provider
+        })
+    };
+    assert_drop_returns(move || drop(provider));
 }

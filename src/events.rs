@@ -125,6 +125,7 @@ pub enum ChainEvent {
     /// Requests on that client fail after the pubsub service stops.
     /// [`crate::ReorgProvider::shutdown`] on any clone aborts the task and does not emit this event.
     /// Dropping the last clone does the same.
+    /// A receiver you already hold then ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
     FeedEnded,
 }
 
@@ -138,7 +139,7 @@ pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 
 /// Another receiver for a detector that was already started.
 pub trait ReorgExt {
-    /// Returns a receiver, or [`None`] when
-    /// [`crate::ReorgProvider::spawn_reorg_monitor`] has not run on this provider or a clone.
+    /// Returns a receiver while the detector is running.
+    /// Returns [`None`] before the first [`crate::ReorgProvider::spawn_reorg_monitor`], and after the detector has stopped.
     fn subscribe_reorgs(&self) -> Option<EventReceiver>;
 }

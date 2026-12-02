@@ -43,6 +43,19 @@ impl core::fmt::Debug for alloy_reorg_monitor::ReorgError
 pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for alloy_reorg_monitor::ReorgError
 pub fn alloy_reorg_monitor::ReorgError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct alloy_reorg_monitor::DetectorStopped
+impl core::clone::Clone for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::clone(&self) -> Self
+impl core::cmp::Eq for alloy_reorg_monitor::DetectorStopped
+impl core::cmp::PartialEq for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::eq(&self, &Self) -> bool
+impl core::error::Error for alloy_reorg_monitor::DetectorStopped
+impl core::fmt::Debug for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for alloy_reorg_monitor::DetectorStopped
+pub fn alloy_reorg_monitor::DetectorStopped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for alloy_reorg_monitor::DetectorStopped
+impl core::marker::StructuralPartialEq for alloy_reorg_monitor::DetectorStopped
 #[non_exhaustive] pub struct alloy_reorg_monitor::ReorgLayer
 impl alloy_reorg_monitor::ReorgLayer
 pub fn alloy_reorg_monitor::ReorgLayer::channel_capacity(self, usize) -> Self
@@ -62,7 +75,7 @@ pub struct alloy_reorg_monitor::ReorgProvider<P, N: alloy_network::Network>
 impl<P, N: alloy_network::Network> alloy_reorg_monitor::ReorgProvider<P, N>
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::shutdown(&self)
 impl<P, N> alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N> + core::clone::Clone + core::marker::Send + 'static, N: alloy_network::Network + core::marker::Send + core::marker::Sync + 'static, <N as alloy_network::Network>::HeaderResponse: alloy_consensus::block::header::BlockHeader + alloy_reorg_monitor::HeaderHash + core::clone::Clone + core::marker::Send + core::marker::Sync
-pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> alloy_reorg_monitor::EventReceiver
+pub fn alloy_reorg_monitor::ReorgProvider<P, N>::spawn_reorg_monitor(&self) -> core::result::Result<alloy_reorg_monitor::EventReceiver, alloy_reorg_monitor::DetectorStopped>
 impl<P, N> alloy_provider::provider::trait::Provider<N> for alloy_reorg_monitor::ReorgProvider<P, N> where P: alloy_provider::provider::trait::Provider<N>, N: alloy_network::Network
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::call(&self, <N as alloy_network::Network>::TransactionRequest) -> alloy_provider::provider::eth_call::EthCall<N, alloy_primitives::bytes_::Bytes>
 pub fn alloy_reorg_monitor::ReorgProvider<P, N>::estimate_gas(&self, <N as alloy_network::Network>::TransactionRequest) -> alloy_provider::provider::eth_call::EthCall<N, alloy_primitives::aliases::U64, u64>
