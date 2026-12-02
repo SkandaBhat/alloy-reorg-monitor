@@ -8,7 +8,7 @@ Thank you for your interest in contributing to Alloy Reorg Monitor! We welcome c
 2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/alloy-reorg-monitor.git`
 3. Create a new branch: `git checkout -b my-feature`
 4. Make your changes
-5. Run tests: `cargo test`
+5. Run tests: `cargo test --all-features`
 6. Commit your changes: `git commit -am 'Add new feature'`
 7. Push to your fork: `git push origin my-feature`
 8. Create a Pull Request
@@ -16,21 +16,18 @@ Thank you for your interest in contributing to Alloy Reorg Monitor! We welcome c
 ## Development Setup
 
 ```bash
-# Install Rust (if not already installed)
+# Install Rust 1.94.1 or newer. That version is the crate's rust-version.
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone the repository
-git clone https://github.com/alloy-rs/alloy-reorg-monitor.git
+git clone https://github.com/SkandaBhat/alloy-reorg-monitor.git
 cd alloy-reorg-monitor
 
 # Build the project
 cargo build
 
-# Run tests
-cargo test
-
-# Run the example
-cargo run --example anvil_reorg_demo
+# Run tests, including documentation tests
+cargo test --all-features
 ```
 
 ## Code Style
@@ -46,26 +43,18 @@ cargo run --example anvil_reorg_demo
 ### Unit Tests
 
 Run unit tests with:
+
 ```bash
-cargo test
+cargo test --all-features
 ```
 
-### Integration Tests with Anvil
+### Anvil feed tests
 
-1. Start Anvil in one terminal:
-   ```bash
-   anvil
-   ```
+`tests/anvil_feed.rs` starts Anvil itself. The tests return immediately when `anvil` is not on `PATH`. Set `ANVIL_REQUIRED` when a missing binary should fail the run.
 
-2. Run the integration test:
-   ```bash
-   cargo run --example anvil_reorg_demo
-   ```
-
-3. Trigger a reorg:
-   ```bash
-   cast rpc anvil_reorg 5 3
-   ```
+```bash
+ANVIL_REQUIRED=1 cargo test --all-features --test anvil_feed
+```
 
 ## Pull Request Process
 

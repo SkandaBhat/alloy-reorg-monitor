@@ -122,6 +122,7 @@ pub enum ChainEvent {
     /// while retries remain. This event is emitted when that stream ends.
     /// The stream ends after those retries fail. The detector does not call
     /// `watch_blocks`. The same client cannot serve another request.
+    /// [`crate::ReorgProvider::shutdown`] aborts the task and does not emit this event.
     FeedEnded,
 }
 
@@ -133,8 +134,12 @@ pub(crate) type EventSender = broadcast::Sender<ChainEvent>;
 /// [`ReorgExt::subscribe_reorgs`] returns [`Option<EventReceiver>`].
 pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 
-/// Obtain an event stream **only after** `spawn_reorg_monitor` is called.
+/// Another receiver for a detector that was already started on this value.
 pub trait ReorgExt {
-    /// Returns a receiver for detector events, or [`None`] if the detector has not been started.
+    /// Returns a receiver, or [`None`] when
+    /// [`crate::ReorgProvider::spawn_reorg_monitor`] has not run on this value.
+    ///
+    /// A clone made before that call does not share the channel, so this returns [`None`].
+    /// A clone made after that call shares the channel.
     fn subscribe_reorgs(&self) -> Option<EventReceiver>;
 }
