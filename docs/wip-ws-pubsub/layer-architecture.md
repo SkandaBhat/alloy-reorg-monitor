@@ -5,6 +5,8 @@
 Every module path, type name and method signature is authoritative; compile errors
 mean the spec was not followed.
 
+This blueprint is not the current crate. `gap_batch` was removed. The detector fills a gap by walking parents inside `lookback` (`src/tree/gap.rs`). `examples/basic_reorg_monitor.rs` was removed. The examples are `examples/anvil_reorg_demo.rs` and `examples/watch_mainnet.rs`.
+
 ⸻
 
 0  File-tree & naming
@@ -152,6 +154,8 @@ Any helper fns you need for parent-hash gap detection.
 5  Layer & wrapper — src/layer.rs
 
 5.1 Config struct
+
+`gap_batch` is not a field on `ReorgLayer` anymore. Gap fill is capped by `lookback`.
 
 #[derive(Debug, Clone)]
 pub struct ReorgLayer {
@@ -317,6 +321,8 @@ where
 7  Examples
 
 7.1 examples/basic_reorg_monitor.rs
+
+Removed. See `examples/anvil_reorg_demo.rs` and `examples/watch_mainnet.rs`.
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
