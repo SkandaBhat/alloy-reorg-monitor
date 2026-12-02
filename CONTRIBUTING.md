@@ -20,14 +20,11 @@ Install Rust 1.94.1 or newer. That version is the crate's `rust-version`.
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# Clone the repository
 git clone https://github.com/SkandaBhat/alloy-reorg-monitor.git
 cd alloy-reorg-monitor
 
-# Build the project
 cargo build
 
-# Run tests, including documentation tests
 cargo test --all-features
 ```
 

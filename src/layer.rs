@@ -202,7 +202,6 @@ where
     }
 }
 
-// Minimal Provider<N> implementation
 #[cfg_attr(target_family = "wasm", async_trait::async_trait(?Send))]
 #[cfg_attr(not(target_family = "wasm"), async_trait::async_trait)]
 impl<P, N> Provider<N> for ReorgProvider<P, N>
