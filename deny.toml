@@ -1,0 +1,40 @@
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+unused-ignored-advisory = "deny"
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained. alloy-primitives 1.7 pulls it in. There is no upgrade through alloy 2.7, and this crate does not use the paste macro.", expiry = "2027-06-02" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 is required by elliptic-curve 0.13 via k256 in alloy 2.7. The fix is 0.7.6, which that stack cannot take. This crate does not run secret integer arithmetic.", expiry = "2027-06-02" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    # Public-domain equivalent. alloy-transport-ws pulls ws_stream_wasm, async_io_stream, and pharos.
+    "Unlicense",
+    # Permissive license on the Mozilla CA list inside webpki-roots, via tokio-tungstenite.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+# The bans check warns on base64, block-buffer, cpufeatures, crypto-common,
+# digest, foldhash, getrandom, hashbrown, r-efi, rand_core, and syn.
+# Those overlaps come from alloy 2.7 and RustCrypto. A skip list would track
+# those releases, not this crate.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
