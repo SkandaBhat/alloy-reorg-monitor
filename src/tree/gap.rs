@@ -630,4 +630,57 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_new(&events[0], extension.hash_slow(), 16);
     }
+
+    #[tokio::test]
+    async fn stored_genesis_below_the_floor_is_a_deep_reorg() {
+        let genesis = tagged(0, B256::from([0x01; 32]), 0);
+        let mut arena = ForkArena::new(genesis.clone(), 3);
+        let canonical = line(&genesis, &[1, 2, 3, 4]);
+        store(&mut arena, &canonical);
+        let old_tip = canonical[3].hash_slow();
+        let side = line(&genesis, &[11, 12, 13]);
+        let head = line(&side[2], &[14]).pop().expect("head");
+        assert_eq!(head.number(), 4);
+        let source = MapSource::new(side.clone());
+        let outcome = connect(&mut arena, head.clone(), &source, 3)
+            .await
+            .expect("provider ok");
+        assert_deep(outcome, old_tip, &head, 3);
+        assert_eq!(
+            source.fetched(),
+            vec![
+                side[2].hash_slow(),
+                side[1].hash_slow(),
+                side[0].hash_slow(),
+            ]
+        );
+        assert!(!source.fetched().contains(&genesis.hash_slow()));
+    }
+
+    #[tokio::test]
+    async fn pruned_genesis_below_the_floor_does_not_join_the_old_chain() {
+        let genesis = tagged(0, B256::from([0x02; 32]), 0);
+        let mut arena = ForkArena::new(genesis.clone(), 3);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5]);
+        store(&mut arena, &canonical);
+        arena.prune();
+        let old_tip = canonical[4].hash_slow();
+        let side = line(&genesis, &[21, 22, 23]);
+        let head = line(&side[2], &[24]).pop().expect("head");
+        assert_eq!(head.number(), 4);
+        let source = MapSource::new(side);
+        let outcome = connect(&mut arena, head.clone(), &source, 3)
+            .await
+            .expect("provider ok");
+        assert_deep(outcome, old_tip, &head, 3);
+
+        let extension = line(&head, &[25]).pop().expect("extension");
+        let events = events_of(
+            connect(&mut arena, extension.clone(), &MapSource::new([]), 3)
+                .await
+                .expect("parent is the reseeded head"),
+        );
+        assert_eq!(events.len(), 1);
+        assert_new(&events[0], extension.hash_slow(), 5);
+    }
 }
