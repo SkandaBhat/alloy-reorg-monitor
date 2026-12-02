@@ -10,6 +10,15 @@
 //! Seeing the current tip again emits nothing.
 //! Seeing any other stored hash emits nothing, unless that report is the provider head.
 //!
+//! When the head's parent is not stored, the detector walks parent hashes with
+//! `get_block_by_hash` and inserts those headers oldest-first.
+//! The walk stops at a stored parent, or after `lookback` missing parents.
+//! Each parent hash comes from the previous header, so the requests are serial.
+//! A header at `head.number.saturating_sub(lookback)` is inside that window.
+//! One header below it, with no stored ancestor, is [`ReorgError::DeepReorg`].
+//! The monitor logs that error, emits [`ChainEvent::DeepReorg`], reseeds the tree from the head, and keeps running.
+//! A provider timeout during the walk is [`ReorgError::Provider`]. The tree is left unchanged.
+//!
 //! Build a [`ReorgLayer`], apply it to an Alloy provider, and call
 //! [`ReorgProvider::spawn_reorg_monitor`]. That call returns an [`EventReceiver`].
 //! Detector failures are [`ReorgError`] values. The monitor logs them and does not return them.
