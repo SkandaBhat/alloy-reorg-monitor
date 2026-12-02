@@ -23,6 +23,7 @@ include     = [
 [dependencies]
 alloy-provider   = { version = "2.7", default-features = false }
 alloy-network    = { version = "2.7", default-features = false }
+alloy-transport  = { version = "2.7", default-features = false }
 alloy-primitives = "1.7"
 alloy-rpc-types  = "2.7"
 alloy-consensus  = "2.7"

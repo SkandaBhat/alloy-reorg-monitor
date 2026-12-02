@@ -1,4 +1,5 @@
 use crate::{
+    error::ReorgError,
     events::*,
     tree::{ForkArena, HeaderHash},
 };
@@ -7,24 +8,13 @@ use alloy_network::{BlockResponse, Network};
 use alloy_provider::Provider;
 use futures::{stream::FuturesUnordered, StreamExt};
 use std::collections::VecDeque;
-use thiserror::Error;
 
-#[derive(Debug, Error)]
-pub enum DetectorError {
-    #[error("Provider error: {0}")]
-    Provider(String),
-    #[error("Genesis block not found")]
-    NoGenesis,
-    #[error("Failed to watch blocks: {0}")]
-    WatchBlocks(String),
-}
-
-pub async fn run_detector<P, N>(
+pub(crate) async fn run_detector<P, N>(
     provider: P,
     event_tx: EventSender,
     lookback: usize,
     gap_batch: usize,
-) -> Result<(), DetectorError>
+) -> Result<(), ReorgError>
 where
     P: Provider<N> + Clone + Send + 'static,
     N: Network + Send + Sync + 'static,
@@ -33,8 +23,8 @@ where
     let genesis = provider
         .get_block_by_number(0u64.into())
         .await
-        .map_err(|e| DetectorError::Provider(e.to_string()))?
-        .ok_or(DetectorError::NoGenesis)?;
+        .map_err(ReorgError::Provider)?
+        .ok_or(ReorgError::NoGenesis)?;
 
     let genesis_header = genesis.header().clone();
 
@@ -43,7 +33,7 @@ where
     let poller = provider
         .watch_blocks()
         .await
-        .map_err(|e| DetectorError::WatchBlocks(e.to_string()))?;
+        .map_err(ReorgError::WatchBlocks)?;
 
     let mut stream = poller
         .into_stream()
