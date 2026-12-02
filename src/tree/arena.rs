@@ -109,8 +109,25 @@ where
         });
         self.index.insert(block_hash, node_id);
         self.nodes[parent_id as usize].children.push(node_id);
+        self.relink_orphans(node_id);
 
         (self.classify(node_id, as_head), SmallVec::new())
+    }
+
+    fn relink_orphans(&mut self, parent_id: NodeId) {
+        let parent_hash = self.hash_of(parent_id);
+        let mut orphans = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate().skip(1) {
+            let id = index as NodeId;
+            if id != parent_id && node.parent.is_none() && node.header.parent_hash() == parent_hash
+            {
+                orphans.push(id);
+            }
+        }
+        for child_id in orphans {
+            self.nodes[child_id as usize].parent = Some(parent_id);
+            self.nodes[parent_id as usize].children.push(child_id);
+        }
     }
 
     fn adopt_existing(&mut self, node_id: NodeId, as_head: bool) -> Option<ChainEvent> {

@@ -624,3 +624,20 @@ fn pruned_ancestor_in_the_middle_of_the_new_chain() {
         &[child.hash_slow()],
     );
 }
+
+#[test]
+fn reinserted_pruned_parent_restores_the_fork() {
+    let genesis = make_header(0, B256::ZERO);
+    let mut arena = ForkArena::new(genesis.clone(), 3);
+    let canonical = extend(&mut arena, &genesis, 1, 5);
+    arena.prune();
+
+    assert_quiet(inserted(&mut arena, canonical[0].clone()));
+    let sibling = tagged(&canonical[0], 2, 40);
+    assert_fork(
+        inserted(&mut arena, sibling.clone()),
+        sibling.hash_slow(),
+        canonical[1].hash_slow(),
+        2,
+    );
+}

@@ -630,4 +630,69 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_new(&events[0], extension.hash_slow(), 16);
     }
+
+    #[tokio::test]
+    async fn pruned_sibling_reorg_does_not_fetch() {
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), 3);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5]);
+        store(&mut arena, &canonical);
+        let sibling = tagged(2, canonical[0].hash_slow(), 20);
+        store(&mut arena, std::slice::from_ref(&sibling));
+        arena.prune();
+
+        let source = MapSource::new([]);
+        let events = events_of(
+            connect(&mut arena, sibling.clone(), &source, 3)
+                .await
+                .expect("provider ok"),
+        );
+        assert!(
+            source.fetched().is_empty(),
+            "fetched {:?}",
+            source.fetched()
+        );
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            canonical[0].hash_slow(),
+            &[
+                canonical[1].hash_slow(),
+                canonical[2].hash_slow(),
+                canonical[3].hash_slow(),
+                canonical[4].hash_slow(),
+            ],
+            &[sibling.hash_slow()],
+        );
+    }
+
+    #[tokio::test]
+    async fn pruned_parent_is_fetched_and_named() {
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), 3);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5]);
+        store(&mut arena, &canonical);
+        arena.prune();
+
+        let sibling = tagged(2, canonical[0].hash_slow(), 20);
+        let source = MapSource::new([canonical[0].clone()]);
+        let events = events_of(
+            connect(&mut arena, sibling.clone(), &source, 3)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(source.fetched(), vec![canonical[0].hash_slow()]);
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            canonical[0].hash_slow(),
+            &[
+                canonical[1].hash_slow(),
+                canonical[2].hash_slow(),
+                canonical[3].hash_slow(),
+                canonical[4].hash_slow(),
+            ],
+            &[sibling.hash_slow()],
+        );
+    }
 }
