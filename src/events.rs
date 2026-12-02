@@ -64,6 +64,11 @@ pub enum ChainEvent {
     },
     /// The canonical tip changed, and the new tip does not extend the previous tip.
     ///
+    /// The provider head becomes `new_tip` as soon as it is reported.
+    /// This includes a head whose number is lower than `old_tip`.
+    /// `new_chain` ends at that head.
+    /// A later header that extends it emits [`NewBlock`](Self::NewBlock).
+    ///
     /// `new_chain` is empty when the new tip is `ancestor`.
     /// Both chains list only headers still in the tree.
     /// `depth` is `old_chain.len()`, so headers already dropped by pruning are not counted.
@@ -99,6 +104,8 @@ pub enum ChainEvent {
     ///
     /// The same failure is [`crate::ReorgError::DeepReorg`], which the detector logs.
     /// `ancestor` and the two chains are not known, so this is not [`Self::Reorg`].
+    /// A running monitor emits this after pruning drops the shared ancestor and the walk stops inside the window.
+    /// The next header that extends `new_tip` emits [`NewBlock`](Self::NewBlock).
     DeepReorg {
         /// Canonical tip before the tree was replaced.
         old_tip: B256,

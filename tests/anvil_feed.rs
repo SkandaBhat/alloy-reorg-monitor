@@ -677,6 +677,77 @@ async fn assert_three_block_reorg<P>(
     assert_no_more(&mut events);
 }
 
+async fn assert_reorg_past_pruned_ancestor<P>(
+    provider: ReorgProvider<P, Ethereum>,
+    methods: MethodLog,
+    control: &impl Provider<Ethereum>,
+    subscription: bool,
+    lookback: usize,
+) where
+    P: Provider<Ethereum> + Clone + Send + 'static,
+    <Ethereum as Network>::HeaderResponse: BlockHeader + HeaderHash + Clone + Send + Sync,
+{
+    let snapshot_above_genesis = lookback as u64 + 1;
+    let blocks_that_drop_the_snapshot = lookback as u64 + 1;
+    let old_tip_height = snapshot_above_genesis + blocks_that_drop_the_snapshot;
+    let new_head_height = snapshot_above_genesis + 1;
+
+    let mut events = provider.spawn_reorg_monitor();
+    wait_for_method(&methods, ready_method(subscription)).await;
+
+    for number in 1..=snapshot_above_genesis {
+        mine(control, 1).await;
+        let mined = take_events(&mut events, 1).await;
+        expect_new_block(&mined[0], number, hash_at(control, number).await);
+    }
+    let snap = snapshot_id(control).await;
+
+    let mut old_tip = B256::ZERO;
+    let mut replaced = B256::ZERO;
+    for number in new_head_height..=old_tip_height {
+        mine(control, 1).await;
+        let mined = take_events(&mut events, 1).await;
+        let hash = hash_at(control, number).await;
+        expect_new_block(&mined[0], number, hash);
+        if number == new_head_height {
+            replaced = hash;
+        }
+        old_tip = hash;
+    }
+
+    revert_to(control, &snap).await;
+    send_value(control).await;
+    let switched = take_events(&mut events, 1).await;
+    let new_hash = hash_at(control, new_head_height).await;
+    assert_ne!(
+        replaced, new_hash,
+        "replacement block reused the pruned hash"
+    );
+    match &switched[0] {
+        ChainEvent::DeepReorg {
+            old_tip: got_old,
+            new_tip,
+            number,
+            lookback: got_lookback,
+        } => {
+            assert_eq!(*got_old, old_tip);
+            assert_eq!(*new_tip, new_hash);
+            assert_eq!(*number, new_head_height);
+            assert_eq!(*got_lookback, lookback);
+        }
+        other => panic!("expected DeepReorg, got {other:?}"),
+    }
+
+    mine(control, 1).await;
+    let continued = take_events(&mut events, 1).await;
+    expect_new_block(
+        &continued[0],
+        new_head_height + 1,
+        hash_at(control, new_head_height + 1).await,
+    );
+    assert_no_more(&mut events);
+}
+
 async fn assert_past_lookback<P>(
     provider: ReorgProvider<P, Ethereum>,
     methods: MethodLog,
@@ -772,6 +843,18 @@ async fn http_reorgs_three_blocks_onto_a_longer_chain() {
 }
 
 #[tokio::test]
+async fn http_reorg_past_pruned_ancestor_emits_deep_reorg() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let lookback = 2;
+    let (provider, methods) = connect!(&url("http", anvil.port), lookback);
+    let control = control_provider(anvil.port).await;
+    assert_reorg_past_pruned_ancestor(provider, methods, &control, false, lookback).await;
+}
+
+#[tokio::test]
 async fn http_head_past_lookback_reseeds_and_continues() {
     if !anvil_available() {
         return;
@@ -815,6 +898,19 @@ async fn ws_reorgs_three_blocks_onto_a_longer_chain() {
     let (provider, methods) = connect!(&url("ws", anvil.port));
     let control = control_provider(anvil.port).await;
     assert_three_block_reorg(provider, methods, &control, true).await;
+}
+
+#[cfg(feature = "ws")]
+#[tokio::test]
+async fn ws_reorg_past_pruned_ancestor_emits_deep_reorg() {
+    if !anvil_available() {
+        return;
+    }
+    let anvil = spawn_anvil();
+    let lookback = 2;
+    let (provider, methods) = connect!(&url("ws", anvil.port), lookback);
+    let control = control_provider(anvil.port).await;
+    assert_reorg_past_pruned_ancestor(provider, methods, &control, true, lookback).await;
 }
 
 #[cfg(feature = "ws")]
