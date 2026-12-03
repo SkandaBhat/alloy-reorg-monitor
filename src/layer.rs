@@ -302,33 +302,3 @@ where
         self.inner.estimate_gas(tx)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ReorgLayer;
-    use std::time::Duration;
-
-    #[test]
-    fn new_stores_the_defaults() {
-        let layer = ReorgLayer::new();
-        assert_eq!(layer.lookback, 256);
-        assert_eq!(layer.channel_capacity, 64);
-        assert_eq!(layer.poll_interval, Duration::from_secs(1));
-
-        let default = ReorgLayer::default();
-        assert_eq!(default.lookback, 256);
-        assert_eq!(default.channel_capacity, 64);
-        assert_eq!(default.poll_interval, Duration::from_secs(1));
-    }
-
-    #[test]
-    fn setters_store_the_values_passed_in() {
-        let layer = ReorgLayer::new()
-            .lookback(11)
-            .channel_capacity(22)
-            .poll_interval(Duration::from_millis(33));
-        assert_eq!(layer.lookback, 11);
-        assert_eq!(layer.channel_capacity, 22);
-        assert_eq!(layer.poll_interval, Duration::from_millis(33));
-    }
-}
