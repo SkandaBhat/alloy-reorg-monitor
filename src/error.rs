@@ -4,17 +4,16 @@ use thiserror::Error;
 
 /// Failure from the reorg detector.
 ///
-/// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this with `tracing` and does not return it.
+/// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this and does not return it.
 /// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], [`Self::WatchBlocks`], and [`Self::FeedEnded`] stop the detector.
-/// For [`Self::DeepReorg`], the tree is reseeded from that head, [`crate::ChainEvent::DeepReorg`] is emitted, the error is logged, and the detector keeps running.
-/// A new variant can be added without a breaking change.
+/// [`Self::DeepReorg`] reseeds the tree, emits [`crate::ChainEvent::DeepReorg`], and the detector keeps running.
+/// A variant can be added without a breaking change.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ReorgError {
-    /// The provider failed while loading a block, including a parent walk.
+    /// The provider failed while loading a block.
     ///
-    /// A failure while loading genesis stops the detector.
-    /// A failure while filling a gap does not. The tree is left as it was.
+    /// Failure while loading genesis stops the detector. Failure while filling a gap leaves the tree unchanged.
     #[error("provider request failed: {0}")]
     Provider(#[source] TransportError),
 
@@ -26,22 +25,16 @@ pub enum ReorgError {
     #[error("failed to watch new blocks: {0}")]
     WatchBlocks(#[source] TransportError),
 
-    /// The block subscription ended after the transport stopped reconnecting.
+    /// The block subscription ended.
     ///
-    /// The detector emits [`crate::ChainEvent::FeedEnded`] and stops.
-    /// It does not call `watch_blocks`. Requests on that client fail after the pubsub service stops.
+    /// The detector emits [`crate::ChainEvent::FeedEnded`] and stops. It does not call `watch_blocks`.
     #[error("block subscription ended")]
     FeedEnded,
 
-    /// The parent walk reached the lookback window without a stored ancestor.
+    /// The parent walk reached the lookback bound with no stored ancestor.
     ///
-    /// The window floor is `number.saturating_sub(lookback as u64)`.
-    /// The walk fetches a header at that height, including when the floor is zero.
-    /// It connects when that header's parent is stored.
-    /// It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent.
-    ///
-    /// The detector reseeds the tree from `head`, emits [`crate::ChainEvent::DeepReorg`], and logs this error.
-    /// Monitoring continues. `ancestor` and the two chains are not known, so this is not [`crate::ChainEvent::Reorg`].
+    /// The detector reseeds from `head`, emits [`crate::ChainEvent::DeepReorg`], and keeps running.
+    /// The walk rules live on that event.
     #[error("reorg of block {number} ({head}) is deeper than the lookback window of {lookback}")]
     DeepReorg {
         /// Provider head that could not be connected to a stored ancestor.
@@ -56,9 +49,8 @@ pub enum ReorgError {
 /// [`crate::ReorgProvider::spawn_reorg_monitor`] refused to start or attach a detector.
 ///
 /// [`crate::ReorgProvider::shutdown`] stops the detector for the rest of this provider's life.
-/// A task that has already finished is stopped too.
-/// A later spawn returns this error and does not start another detector.
-/// Apply `ReorgLayer::layer` again when you want a new detector.
+/// A task that has already finished is stopped too. A later spawn returns this error.
+/// Apply `ReorgLayer::layer` again for a new detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DetectorStopped;
 

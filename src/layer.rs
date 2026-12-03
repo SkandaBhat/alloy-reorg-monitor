@@ -16,20 +16,7 @@ use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
 ///
-/// Build one with [`Self::new`] and the setters. A new setting can be added later without a breaking change.
-///
-/// # Examples
-///
-/// ```
-/// use std::time::Duration;
-/// use alloy_reorg_monitor::ReorgLayer;
-///
-/// let layer = ReorgLayer::new()
-///     .lookback(128)
-///     .channel_capacity(32)
-///     .poll_interval(Duration::from_secs(1));
-/// let _ = layer;
-/// ```
+/// Build one with [`Self::new`] and the setters. A setting can be added without a breaking change.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReorgLayer {
@@ -39,7 +26,7 @@ pub struct ReorgLayer {
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 blocks of the canonical chain, buffers 64 events, and polls every 1 second.
+    /// Keeps 256 blocks behind the tip, buffers 64 events, and polls every second.
     pub fn new() -> Self {
         Self {
             lookback: 256,
@@ -48,23 +35,19 @@ impl ReorgLayer {
         }
     }
 
-    /// Keeps `lookback` blocks of the canonical chain behind the best tip.
-    ///
-    /// Each kept block also retains one same-height sibling. Other side-chain blocks are dropped. Genesis is kept.
+    /// Keeps this many canonical blocks behind the tip, plus one same-height sibling of each. Genesis stays.
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
     }
 
-    /// Sets the [`ChainEvent`] broadcast channel capacity to `capacity`.
+    /// Sets the [`ChainEvent`] broadcast capacity.
     pub fn channel_capacity(mut self, capacity: usize) -> Self {
         self.channel_capacity = capacity;
         self
     }
 
-    /// Sets how often `watch_blocks` polls.
-    ///
-    /// The default is 1 second. A live `subscribe_blocks` subscription does not use this interval.
+    /// How often `watch_blocks` polls. A live `subscribe_blocks` subscription ignores this.
     pub fn poll_interval(mut self, poll_interval: Duration) -> Self {
         self.poll_interval = poll_interval;
         self
@@ -117,9 +100,8 @@ fn lock_phase(phase: &Mutex<Phase>) -> MutexGuard<'_, Phase> {
 
 /// Alloy provider that runs one reorg detector, shared by every clone.
 ///
-/// A later [`Self::spawn_reorg_monitor`] on this provider or a clone returns another receiver for the same detector.
-/// [`Self::shutdown`] on any clone stops it permanently. A later spawn returns [`crate::DetectorStopped`].
-/// The detector also stops when the last clone is dropped.
+/// [`Self::shutdown`] on any clone stops it for the rest of this provider's life.
+/// Dropping the last clone stops it too.
 pub struct ReorgProvider<P, N: Network> {
     inner: P,
     cfg: ReorgCfg,
@@ -170,22 +152,11 @@ where
 {
     /// Returns a receiver for this provider's detector.
     ///
-    /// The first call starts the detector and returns [`Ok`].
-    /// A later call on this provider or a clone returns [`Ok`] with another receiver for that same detector.
-    /// [`Self::shutdown`] stops the detector permanently. A task that has already finished is stopped too.
-    /// A later call then returns [`Err`] with [`crate::DetectorStopped`] and does not start another detector.
-    /// Apply `ReorgLayer::layer` again when you want a new detector.
-    ///
-    /// A provider whose client has a pubsub frontend is followed with `subscribe_blocks`.
-    /// Other providers are polled with `watch_blocks` at [`ReorgLayer::poll_interval`].
-    /// Alloy's WebSocket transport reconnects and resubscribes while its retries last.
-    /// The subscription stream stays open across those reconnects.
-    /// When the stream ends, the detector emits [`ChainEvent::FeedEnded`] and stops.
-    /// It does not call `watch_blocks` on that client.
-    /// [`Self::shutdown`] on this provider or any clone stops the task and does not start polling.
-    /// Dropping one clone leaves the task running. Dropping the last clone stops it.
-    /// Shutdown and the last drop do not emit [`ChainEvent::FeedEnded`].
-    /// A receiver you already hold then ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
+    /// The first call starts it. A later call on any clone returns another receiver for that same task.
+    /// After [`Self::shutdown`], or when the task has already finished, this returns [`crate::DetectorStopped`].
+    /// A client with a pubsub frontend is followed with `subscribe_blocks`. Other clients are polled
+    /// with `watch_blocks` at [`ReorgLayer::poll_interval`]. When the subscription stream ends, the
+    /// detector emits [`ChainEvent::FeedEnded`] and stops. It does not fall back to `watch_blocks`.
     pub fn spawn_reorg_monitor(&self) -> Result<EventReceiver, crate::DetectorStopped> {
         let mut phase = lock_phase(&self.monitor.phase);
         match &mut *phase {
@@ -222,10 +193,8 @@ where
 impl<P, N: Network> ReorgProvider<P, N> {
     /// Stops the detector for the rest of this provider's life.
     ///
-    /// Any clone can call this. The task does not start polling, and it does not emit [`ChainEvent::FeedEnded`].
-    /// A receiver you already hold ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
-    /// A later [`Self::spawn_reorg_monitor`] returns [`crate::DetectorStopped`], including when this is called before the first spawn.
-    /// Dropping one clone leaves the detector running. Dropping the last clone stops it the same way.
+    /// Any clone can call this, including before the first spawn. This does not emit [`ChainEvent::FeedEnded`].
+    /// A later [`Self::spawn_reorg_monitor`] returns [`crate::DetectorStopped`].
     pub fn shutdown(&self) {
         let mut phase = lock_phase(&self.monitor.phase);
         *phase = Phase::Stopped;

@@ -1,146 +1,93 @@
 use alloy_primitives::B256;
 use tokio::sync::broadcast;
 
-/// Streamed notifications from the detector.
+/// Notifications from the reorg detector.
 ///
-/// The canonical tip is the latest head the provider reported.
-/// A block that is not that head moves the tip only when it extends the tip, or when its number is strictly higher.
-/// Equal height keeps the first block that reached that height, unless the provider reports the other block as its head.
+/// The canonical tip is the latest head the provider reported. A header that is not that head
+/// moves the tip only when it extends the tip, or when its number is higher. At equal height the
+/// first header stays the tip until the provider reports the other one as its head. Extending a
+/// non-canonical branch emits nothing when that header does not compete with a canonical sibling.
+/// Seeing the same hash again emits nothing.
 ///
-/// | Situation | Event |
-/// | --- | --- |
-/// | Header extends the canonical tip | [`NewBlock`](Self::NewBlock) |
-/// | Parent already has a canonical child, and the tip stays | [`Fork`](Self::Fork) |
-/// | Tip moves to another branch, including a shorter or same-height provider head | [`Reorg`](Self::Reorg) |
-/// | Provider head is an ancestor of the tip | [`Reorg`](Self::Reorg), and `new_chain` is empty |
-/// | Shared parent was pruned, and the retained headers still name it | [`Reorg`](Self::Reorg), and `ancestor` is that parent hash |
-/// | Parent walk finds no stored ancestor inside the lookback bound | [`DeepReorg`](Self::DeepReorg) |
-/// | Block subscription ends after the transport stops reconnecting | [`FeedEnded`](Self::FeedEnded) |
-/// | Same hash seen again while it is already the tip, or a duplicate that is not a head report | no event |
-///
-/// A block that only grows a non-canonical branch, and does not compete with a canonical sibling, emits nothing.
-///
-/// Match with a wildcard arm. A new variant can be added without a breaking change.
-///
-/// # Examples
-///
-/// ```
-/// use alloy_primitives::B256;
-/// use alloy_reorg_monitor::ChainEvent;
-///
-/// let event = ChainEvent::NewBlock {
-///     hash: B256::ZERO,
-///     number: 1,
-/// };
-/// match event {
-///     ChainEvent::NewBlock { number, .. } => assert_eq!(number, 1),
-///     ChainEvent::Fork { .. } => {}
-///     ChainEvent::Reorg { .. } => {}
-///     ChainEvent::DeepReorg { .. } => {}
-///     _ => {}
-/// }
-/// ```
+/// Match with a wildcard arm. A variant can be added without a breaking change.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ChainEvent {
-    /// The canonical tip advanced along the same branch to this header.
+    /// The tip advanced along the same branch.
     NewBlock {
-        /// Hash of the inserted block.
+        /// Block hash.
         hash: B256,
-        /// Height of the inserted block.
+        /// Block height.
         number: u64,
     },
-    /// This header's parent already has a canonical child, and this header did not become the tip.
+    /// The parent already has a canonical child, and this header did not become the tip.
     ///
-    /// `competing` is that canonical child.
+    /// `competing` is that child.
     Fork {
-        /// Hash of the newly inserted block.
+        /// Hash of the new header.
         new: B256,
         /// Hash of the parent's canonical child.
         competing: B256,
-        /// Height of the newly inserted block.
+        /// Height of the new header.
         number: u64,
     },
-    /// The canonical tip changed, and the new tip does not extend the previous tip.
+    /// The tip moved, and the new tip does not extend the previous tip.
     ///
-    /// `new_tip` is the provider head when that report moved the tip.
-    /// A head shorter than `old_tip` still becomes `new_tip`.
-    /// A gap-filled ancestor with a higher number can move the tip before that head is inserted.
-    /// The head then emits [`NewBlock`](Self::NewBlock) when it extends the new tip.
-    /// `new_chain` ends at `new_tip`.
-    ///
-    /// `new_chain` is empty when the new tip is `ancestor`.
-    /// Both chains list only headers still in the tree.
-    /// `depth` is `old_chain.len()`, so headers already dropped by pruning are not counted.
+    /// A shorter head and a same-height head count. `new_chain` is empty when the new tip is
+    /// `ancestor`. Both chains list only headers still in the tree, oldest first. `depth` is
+    /// `old_chain.len()`. `ancestor` is the newest shared header still stored. After pruning
+    /// drops that header, `ancestor` is the parent hash still named by the oldest retained
+    /// header on each side.
     Reorg {
-        /// Canonical blocks removed. This is `old_chain.len()`.
+        /// `old_chain.len()`.
         depth: usize,
         /// Previous canonical tip.
         old_tip: B256,
         /// Canonical tip after the switch.
         new_tip: B256,
-        /// Newest shared block the retained headers can name.
-        ///
-        /// This is that block's hash while it is stored.
-        /// After pruning drops it, this is the parent hash on the oldest retained header of each side.
-        /// Reporting that pruned block as the head uses its own hash, and `new_chain` is empty.
-        /// A fork below that pruned parent names the deepest stored header both sides still reach.
+        /// Shared header, or its parent hash once pruning has dropped the header.
         ancestor: B256,
-        /// Removed canonical hashes still in the tree, oldest first, through `old_tip`.
-        ///
-        /// The first hash is the child of `ancestor` when that child is still stored.
+        /// Removed canonical hashes still stored, oldest first, through `old_tip`.
         old_chain: Vec<B256>,
-        /// Hashes that became canonical and are still in the tree, oldest first, through `new_tip`.
-        ///
-        /// Empty when the new tip is `ancestor`.
+        /// Hashes that became canonical and are still stored, oldest first, through `new_tip`.
         new_chain: Vec<B256>,
     },
-    /// The parent walk reached the lookback bound without a stored ancestor.
+    /// The parent walk hit the lookback bound with no stored ancestor.
     ///
-    /// The detector replaced the tree with `new_tip` and kept running.
-    /// `old_tip` is the canonical tip from before that replacement.
-    /// The floor is `number.saturating_sub(lookback as u64)`.
-    /// The walk fetches a header at that height and connects when its parent is stored.
-    /// It reseeds when that parent is missing, when a fetched header is below the floor, or after `lookback` fetches with no stored parent.
-    ///
-    /// The same failure is [`crate::ReorgError::DeepReorg`], which the detector logs.
-    /// `ancestor` and the two chains are not known, so this is not [`Self::Reorg`].
-    /// The next header that extends `new_tip` emits [`NewBlock`](Self::NewBlock).
+    /// The tree is replaced by `new_tip` and the detector keeps running. The floor is
+    /// `number.saturating_sub(lookback as u64)`. The walk reseeds when the header at that floor
+    /// has no stored parent, when a fetched header is below the floor, or after `lookback`
+    /// fetches find no stored parent. The detector logs [`crate::ReorgError::DeepReorg`]. The
+    /// next header that extends `new_tip` is [`Self::NewBlock`].
     DeepReorg {
-        /// Canonical tip before the tree was replaced.
+        /// Tip before the tree was replaced.
         old_tip: B256,
         /// Provider head that replaced the tree.
         new_tip: B256,
         /// Height of `new_tip`.
         number: u64,
-        /// Missing parents the walk may fetch, and the number of headers kept behind a tip.
+        /// Parent fetches allowed, and headers kept behind a tip.
         lookback: usize,
     },
     /// The block subscription ended and the detector stopped.
     ///
-    /// Alloy's WebSocket transport reconnects and sends `eth_subscribe` again
-    /// while retries remain. This event is emitted when that stream ends.
-    /// The stream ends when those retries are exhausted, or when a non-retryable
-    /// transport error aborts them. The detector does not call `watch_blocks`.
-    /// Requests on that client fail after the pubsub service stops.
-    /// [`crate::ReorgProvider::shutdown`] on any clone aborts the task and does not emit this event.
-    /// Dropping the last clone does the same.
-    /// A receiver you already hold then ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
+    /// Alloy reconnects and resubscribes while retries remain. This variant is emitted when that
+    /// stream ends. The detector does not call `watch_blocks`. [`crate::ReorgProvider::shutdown`]
+    /// and dropping the last clone stop the task without this variant. A receiver you already
+    /// hold then ends with [`tokio::sync::broadcast::error::RecvError::Closed`].
     FeedEnded,
 }
 
 pub(crate) type EventSender = broadcast::Sender<ChainEvent>;
 
 /// [`tokio::sync::broadcast::Receiver`] of [`ChainEvent`] values.
-///
-/// [`crate::ReorgProvider::spawn_reorg_monitor`] returns this.
-/// [`ReorgExt::subscribe_reorgs`] returns [`Option<EventReceiver>`].
 pub type EventReceiver = broadcast::Receiver<ChainEvent>;
 
 /// Another receiver for a detector that was already started.
 pub trait ReorgExt {
-    /// Returns a receiver while the detector is running.
-    /// Returns [`None`] before the first [`crate::ReorgProvider::spawn_reorg_monitor`], and after the detector has stopped.
+    /// A receiver while the detector is running.
+    ///
+    /// [`None`] before the first [`crate::ReorgProvider::spawn_reorg_monitor`], and after it has stopped.
     fn subscribe_reorgs(&self) -> Option<EventReceiver>;
 }
