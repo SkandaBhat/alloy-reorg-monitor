@@ -1,11 +1,9 @@
 # Contributing to Alloy Reorg Monitor
 
-Thank you for your interest in contributing to Alloy Reorg Monitor! We welcome contributions from the community.
-
 ## Getting Started
 
 1. Fork the repository
-2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/alloy-reorg-monitor.git`
+2. Clone your fork
 3. Create a new branch: `git checkout -b my-feature`
 4. Make your changes
 5. Run tests: `cargo test --all-features`

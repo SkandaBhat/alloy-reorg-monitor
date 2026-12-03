@@ -1,11 +1,8 @@
-📜 Implementation Blueprint — alloy-reorgs v0.1
+# Historical layer blueprint
 
-(July 2025 — “deferred-spawn, no-delegate” final design)
+This file is a July 2025 draft. It is not the current crate. Its types, paths, and signatures are not the API. The crate README is the current description.
 
-Every module path, type name and method signature is authoritative; compile errors
-mean the spec was not followed.
-
-This blueprint is not the current crate. `gap_batch` was removed. The detector fills a gap by walking parents inside `lookback` (`src/tree/gap.rs`). `examples/basic_reorg_monitor.rs` was removed. The examples are `examples/anvil_reorg_demo.rs` and `examples/watch_mainnet.rs`.
+`gap_batch` was removed. The detector fills a gap by walking parents inside `lookback` (`src/tree/gap.rs`). The examples are `examples/anvil_reorg_demo.rs` and `examples/watch_mainnet.rs`.
 
 ⸻
 
@@ -37,7 +34,7 @@ name        = "alloy-reorgs"
 version     = "0.1.0"
 edition     = "2021"
 license     = "MIT OR Apache-2.0"
-repository  = "https://github.com/your-org/alloy-reorg-monitor"
+repository  = "https://github.com/SkandaBhat/alloy-reorg-monitor"
 categories  = ["cryptography::cryptocurrencies","network-programming"]
 description = "Provider layer for real-time Ethereum fork / re-org detection (Alloy)."
 

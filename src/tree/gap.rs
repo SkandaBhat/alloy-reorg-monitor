@@ -791,4 +791,147 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_new(&events[0], child.hash_slow(), 5);
     }
+
+    #[tokio::test]
+    async fn taller_side_chain_moves_the_tip_before_the_head() {
+        let (mut arena, root, blocks) = canonical(8);
+        let side = line(&root, &[21, 22, 23, 24]);
+        let head = line(&side[3], &[25]).pop().expect("head");
+        assert_eq!(head.number(), 15);
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, head.clone(), &source, 8)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(events.len(), 3);
+        assert_fork(&events[0], side[0].hash_slow(), blocks[0].hash_slow(), 11);
+        assert_reorg(
+            &events[1],
+            root.hash_slow(),
+            &[
+                blocks[0].hash_slow(),
+                blocks[1].hash_slow(),
+                blocks[2].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+                side[3].hash_slow(),
+            ],
+        );
+        assert_new(&events[2], head.hash_slow(), 15);
+    }
+
+    #[tokio::test]
+    async fn pruned_side_chain_refetches_the_dropped_child() {
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), 4);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5, 6]);
+        store(&mut arena, &canonical);
+        let side = line(&canonical[2], &[30, 31, 32]);
+        store(&mut arena, &side);
+        arena.prune();
+
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, side[2].clone(), &source, 4)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(source.fetched(), vec![side[1].hash_slow()]);
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            canonical[2].hash_slow(),
+            &[
+                canonical[3].hash_slow(),
+                canonical[4].hash_slow(),
+                canonical[5].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+            ],
+        );
+    }
+
+    fn observe_then_prune(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
+        let (event, gaps) = arena.observe_head(header);
+        assert!(gaps.is_empty(), "setup gap {gaps:?}");
+        arena.prune();
+        event
+    }
+
+    /// Lookback 1 keeps the fork at `tip - 1` after the prune that drops its parent.
+    /// A later prune must keep that fork. A head on it is a reorg, and a side-chain
+    /// block that is not a same-height sibling is still dropped.
+    #[tokio::test]
+    async fn second_prune_keeps_fork_at_lookback_floor_and_reorgs() {
+        let lookback = 1usize;
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), lookback);
+        let mut parent = genesis;
+        let mut canonical = Vec::new();
+        for tag in 1..=3u64 {
+            let block = tagged(parent.number + 1, parent.hash_slow(), tag);
+            observe_then_prune(&mut arena, block.clone());
+            parent = block.clone();
+            canonical.push(block);
+        }
+        let parent_of_fork = canonical[2].clone();
+        let side = tagged(4, parent_of_fork.hash_slow(), 40);
+        observe_then_prune(&mut arena, side.clone());
+
+        let rival = tagged(4, parent_of_fork.hash_slow(), 41);
+        observe_then_prune(&mut arena, rival.clone());
+        let tip = tagged(5, rival.hash_slow(), 42);
+        observe_then_prune(&mut arena, tip.clone());
+        assert!(
+            arena.contains(side.hash()),
+            "fork one behind the tip was dropped while its height was still in the window"
+        );
+
+        let side_child = tagged(5, side.hash_slow(), 45);
+        let (event, gaps) = arena.insert(side_child.clone());
+        assert!(event.is_none(), "side child became a head: {event:?}");
+        assert!(gaps.is_empty(), "setup gap {gaps:?}");
+
+        let replacement = tagged(5, rival.hash_slow(), 43);
+        let switched = observe_then_prune(&mut arena, replacement.clone());
+        assert!(
+            matches!(switched, Some(ChainEvent::Reorg { .. })),
+            "same-height head should reorg, got {switched:?}"
+        );
+        assert!(
+            arena.contains(side.hash()),
+            "second prune dropped the in-window fork"
+        );
+        assert!(
+            !arena.contains(side_child.hash()),
+            "second prune kept a side-chain block that is not a same-height sibling"
+        );
+
+        let extension = tagged(5, side.hash_slow(), 44);
+        let source = MapSource::new([side.clone(), parent_of_fork.clone()]);
+        let events = events_of(
+            connect(&mut arena, extension.clone(), &source, lookback)
+                .await
+                .expect("provider ok"),
+        );
+        assert!(
+            source.fetched().is_empty(),
+            "in-window fork was refetched: {:?}",
+            source.fetched()
+        );
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            parent_of_fork.hash_slow(),
+            &[rival.hash_slow(), replacement.hash_slow()],
+            &[side.hash_slow(), extension.hash_slow()],
+        );
+    }
 }

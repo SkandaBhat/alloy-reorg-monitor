@@ -33,15 +33,13 @@ use tokio::{sync::watch, task::JoinHandle};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReorgLayer {
-    /// Number of headers kept behind the best tip.
     lookback: usize,
-    /// Capacity of the [`ChainEvent`] broadcast channel.
     channel_capacity: usize,
     poll_interval: Duration,
 }
 
 impl ReorgLayer {
-    /// Returns a layer that keeps 256 headers, buffers 64 events, and polls every 1 second.
+    /// Returns a layer that keeps 256 blocks of the canonical chain, buffers 64 events, and polls every 1 second.
     pub fn new() -> Self {
         Self {
             lookback: 256,
@@ -50,7 +48,9 @@ impl ReorgLayer {
         }
     }
 
-    /// Keeps `lookback` headers behind the best tip.
+    /// Keeps `lookback` blocks of the canonical chain behind the best tip.
+    ///
+    /// Each kept block also retains one same-height sibling. Other side-chain blocks are dropped. Genesis is kept.
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
