@@ -695,4 +695,100 @@ mod tests {
             &[sibling.hash_slow()],
         );
     }
+
+    #[tokio::test]
+    async fn stored_genesis_below_the_floor_connects() {
+        let lookback = 3;
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), lookback);
+        let canonical = line(&genesis, &[1, 2, 3, 4]);
+        store(&mut arena, &canonical);
+
+        let side = line(&genesis, &[11, 12, 13]);
+        let head = line(&side[2], &[14]).pop().expect("head");
+        assert_eq!(head.number(), 4);
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, head.clone(), &source, lookback)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(
+            source.fetched(),
+            vec![
+                side[2].hash_slow(),
+                side[1].hash_slow(),
+                side[0].hash_slow(),
+            ]
+        );
+        assert!(
+            !source.fetched().contains(&genesis.hash_slow()),
+            "fetched {:?}",
+            source.fetched()
+        );
+        assert_eq!(events.len(), 2);
+        assert_fork(&events[0], side[0].hash_slow(), canonical[0].hash_slow(), 1);
+        assert_reorg(
+            &events[1],
+            genesis.hash_slow(),
+            &[
+                canonical[0].hash_slow(),
+                canonical[1].hash_slow(),
+                canonical[2].hash_slow(),
+                canonical[3].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+                head.hash_slow(),
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn pruned_genesis_below_the_floor_names_genesis() {
+        let lookback = 3;
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), lookback);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5]);
+        store(&mut arena, &canonical);
+        arena.prune();
+
+        let side = line(&genesis, &[21, 22, 23]);
+        let head = line(&side[2], &[24]).pop().expect("head");
+        assert_eq!(head.number(), 4);
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, head.clone(), &source, lookback)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            genesis.hash_slow(),
+            &[
+                canonical[1].hash_slow(),
+                canonical[2].hash_slow(),
+                canonical[3].hash_slow(),
+                canonical[4].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+                head.hash_slow(),
+            ],
+        );
+
+        let child = line(&head, &[25]).pop().expect("child");
+        let events = events_of(
+            connect(&mut arena, child.clone(), &MapSource::new([]), lookback)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(events.len(), 1);
+        assert_new(&events[0], child.hash_slow(), 5);
+    }
 }
