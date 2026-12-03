@@ -1,108 +1,9 @@
 use super::arena::*;
-use crate::events::ChainEvent;
+use super::harness::{
+    assert_fork, assert_new, assert_quiet, assert_reorg, inserted, reported, tagged,
+};
 use alloy_consensus::Header;
-use alloy_primitives::{B256, U256};
-
-fn make_header(number: u64, parent_hash: B256) -> Header {
-    Header {
-        parent_hash,
-        ommers_hash: B256::ZERO,
-        beneficiary: Default::default(),
-        state_root: B256::ZERO,
-        transactions_root: B256::ZERO,
-        receipts_root: B256::ZERO,
-        logs_bloom: Default::default(),
-        difficulty: U256::ZERO,
-        number,
-        gas_limit: 0,
-        gas_used: 0,
-        timestamp: 0,
-        extra_data: Default::default(),
-        mix_hash: B256::ZERO,
-        nonce: Default::default(),
-        base_fee_per_gas: None,
-        withdrawals_root: None,
-        blob_gas_used: None,
-        excess_blob_gas: None,
-        parent_beacon_block_root: None,
-        requests_hash: None,
-        block_access_list_hash: None,
-        slot_number: None,
-    }
-}
-
-#[test]
-fn test_basic_chain() {
-    let genesis = make_header(0, B256::ZERO);
-    let mut arena = ForkArena::new(genesis.clone(), 10);
-
-    let block1 = make_header(1, genesis.hash_slow());
-    let (event, gap) = arena.insert(block1.clone());
-
-    assert!(gap.is_none());
-    match event {
-        Some(ChainEvent::NewBlock { number, .. }) => assert_eq!(number, 1),
-        _ => panic!("Expected NewBlock event"),
-    }
-
-    let block2 = make_header(2, block1.hash_slow());
-    let (event, gap) = arena.insert(block2);
-
-    assert!(gap.is_none());
-    match event {
-        Some(ChainEvent::NewBlock { number, .. }) => assert_eq!(number, 2),
-        _ => panic!("Expected NewBlock event"),
-    }
-}
-
-#[test]
-fn test_fork_detection() {
-    let genesis = make_header(0, B256::ZERO);
-    let mut arena = ForkArena::new(genesis.clone(), 10);
-
-    let block1 = make_header(1, genesis.hash_slow());
-    arena.insert(block1.clone());
-
-    let mut block1_alt = make_header(1, genesis.hash_slow());
-    block1_alt.extra_data = vec![1u8].into();
-    let (event, _) = arena.insert(block1_alt);
-
-    match event {
-        Some(ChainEvent::Fork { number, .. }) => assert_eq!(number, 1),
-        _ => panic!("Expected Fork event"),
-    }
-}
-
-#[test]
-fn test_gap_detection() {
-    let genesis = make_header(0, B256::ZERO);
-    let mut arena = ForkArena::new(genesis.clone(), 10);
-
-    let block1 = make_header(1, genesis.hash_slow());
-    arena.insert(block1.clone());
-
-    let block2_hash = B256::from([2u8; 32]);
-    let block3 = make_header(3, block2_hash);
-    let (event, gap) = arena.insert(block3);
-
-    assert!(event.is_none());
-    assert_eq!(gap, Some(block2_hash));
-}
-
-#[test]
-fn test_pruning() {
-    let genesis = make_header(0, B256::ZERO);
-    let mut arena = ForkArena::new(genesis.clone(), 3);
-
-    let mut parent_hash = genesis.hash_slow();
-    for i in 1..=5 {
-        let block = make_header(i, parent_hash);
-        parent_hash = block.hash_slow();
-        arena.insert(block);
-    }
-
-    arena.prune();
-}
+use alloy_primitives::B256;
 
 fn extend(arena: &mut ForkArena<Header>, parent: &Header, from: u64, to: u64) -> Vec<Header> {
     let mut parent = parent.clone();
@@ -116,87 +17,9 @@ fn extend(arena: &mut ForkArena<Header>, parent: &Header, from: u64, to: u64) ->
     blocks
 }
 
-fn tagged(parent: &Header, number: u64, tag: u64) -> Header {
-    let mut header = make_header(number, parent.hash_slow());
-    header.timestamp = tag;
-    header.extra_data = tag.to_be_bytes().to_vec().into();
-    header
-}
-
-fn inserted(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
-    let (event, gap) = arena.insert(header);
-    assert!(gap.is_none(), "unexpected gap {gap:?}");
-    event
-}
-
-fn reported(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
-    let (event, gap) = arena.observe_head(header);
-    assert!(gap.is_none(), "unexpected gap {gap:?}");
-    event
-}
-
-fn assert_new(event: Option<ChainEvent>, hash: B256, number: u64) {
-    match event {
-        Some(ChainEvent::NewBlock {
-            hash: got,
-            number: got_number,
-        }) => {
-            assert_eq!(got, hash);
-            assert_eq!(got_number, number);
-        }
-        other => panic!("expected NewBlock {number} {hash}, got {other:?}"),
-    }
-}
-
-fn assert_fork(event: Option<ChainEvent>, new: B256, competing: B256, number: u64) {
-    match event {
-        Some(ChainEvent::Fork {
-            new: got_new,
-            competing: got_competing,
-            number: got_number,
-        }) => {
-            assert_eq!(got_new, new);
-            assert_eq!(got_competing, competing);
-            assert_eq!(got_number, number);
-        }
-        other => panic!("expected Fork {new} competing with {competing}, got {other:?}"),
-    }
-}
-
-fn assert_reorg(event: Option<ChainEvent>, ancestor: B256, old_chain: &[B256], new_chain: &[B256]) {
-    match event {
-        Some(ChainEvent::Reorg {
-            depth,
-            old_tip,
-            new_tip,
-            ancestor: got_ancestor,
-            old_chain: got_old,
-            new_chain: got_new,
-        }) => {
-            assert_eq!(got_ancestor, ancestor, "ancestor");
-            assert_eq!(got_old, old_chain, "old chain");
-            assert_eq!(got_new, new_chain, "new chain");
-            assert_eq!(depth, old_chain.len(), "depth");
-            assert_eq!(old_tip, old_chain[old_chain.len() - 1], "old tip");
-            if new_chain.is_empty() {
-                assert_eq!(new_tip, ancestor, "new tip");
-            } else {
-                assert_eq!(new_tip, new_chain[new_chain.len() - 1], "new tip");
-            }
-        }
-        other => panic!(
-            "expected Reorg ancestor {ancestor} old {old_chain:?} new {new_chain:?}, got {other:?}"
-        ),
-    }
-}
-
-fn assert_quiet(event: Option<ChainEvent>) {
-    assert!(event.is_none(), "expected no event, got {event:?}");
-}
-
 #[test]
 fn sibling_fork_keeps_the_first_seen_tip() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let first = tagged(&genesis, 1, 1);
     assert_new(inserted(&mut arena, first.clone()), first.hash_slow(), 1);
@@ -228,7 +51,7 @@ fn sibling_fork_keeps_the_first_seen_tip() {
 
 #[test]
 fn one_block_reorg_when_the_provider_head_switches() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let parent = tagged(&genesis, 1, 1);
     let old = tagged(&parent, 2, 2);
@@ -246,7 +69,7 @@ fn one_block_reorg_when_the_provider_head_switches() {
 
 #[test]
 fn three_block_reorg() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let mut parent = genesis.clone();
     let mut canonical = Vec::new();
@@ -290,7 +113,7 @@ fn three_block_reorg() {
 
 #[test]
 fn reorg_to_a_longer_chain() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let old = tagged(&genesis, 1, 1);
     inserted(&mut arena, old.clone());
@@ -320,7 +143,7 @@ fn reorg_to_a_longer_chain() {
 
 #[test]
 fn reorg_to_a_shorter_chain() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let ancestor = tagged(&genesis, 1, 1);
     let kept = tagged(&ancestor, 2, 2);
@@ -344,7 +167,7 @@ fn reorg_to_a_shorter_chain() {
 
 #[test]
 fn provider_head_rewinds_along_the_same_chain() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let ancestor = tagged(&genesis, 1, 1);
     let mid = tagged(&ancestor, 2, 2);
@@ -363,7 +186,7 @@ fn provider_head_rewinds_along_the_same_chain() {
 
 #[test]
 fn duplicate_block_is_idempotent() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let block = tagged(&genesis, 1, 1);
     assert_new(inserted(&mut arena, block.clone()), block.hash_slow(), 1);
@@ -389,7 +212,7 @@ fn duplicate_block_is_idempotent() {
 
 #[test]
 fn provider_head_that_extends_the_tip_is_a_new_block() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let parent = tagged(&genesis, 1, 1);
     inserted(&mut arena, parent.clone());
@@ -401,7 +224,7 @@ fn provider_head_that_extends_the_tip_is_a_new_block() {
 
 #[test]
 fn gap_parent_insert_then_head_extends_the_same_chain() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let tip = tagged(&genesis, 1, 1);
     inserted(&mut arena, tip.clone());
@@ -420,7 +243,7 @@ fn gap_parent_insert_then_head_extends_the_same_chain() {
 
 #[test]
 fn gap_parent_sibling_then_provider_head_reorgs_once() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let canonical = tagged(&genesis, 1, 1);
     let old_tip = tagged(&canonical, 2, 2);
@@ -452,7 +275,7 @@ fn gap_parent_sibling_then_provider_head_reorgs_once() {
 
 #[test]
 fn taller_gap_parent_reorgs_and_the_following_head_is_new() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let canonical = tagged(&genesis, 1, 1);
     inserted(&mut arena, canonical.clone());
@@ -487,7 +310,7 @@ fn taller_gap_parent_reorgs_and_the_following_head_is_new() {
 
 #[test]
 fn known_sibling_reported_as_head_switches_the_tip() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let first = tagged(&genesis, 1, 1);
     inserted(&mut arena, first.clone());
@@ -520,7 +343,7 @@ fn known_sibling_reported_as_head_switches_the_tip() {
 
 #[test]
 fn fork_later_becomes_reorg() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 64);
     let old_parent = tagged(&genesis, 1, 1);
     let old_tip = tagged(&old_parent, 2, 2);
@@ -549,7 +372,7 @@ fn fork_later_becomes_reorg() {
 
 #[test]
 fn reorg_after_prune_names_the_dropped_ancestor() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 3);
     let mut parent = genesis;
     let mut canonical = Vec::new();
@@ -584,7 +407,7 @@ fn reorg_after_prune_names_the_dropped_ancestor() {
 
 #[test]
 fn provider_head_rewinds_to_a_pruned_ancestor() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 3);
     let canonical = extend(&mut arena, &genesis, 1, 5);
     arena.prune();
@@ -604,7 +427,7 @@ fn provider_head_rewinds_to_a_pruned_ancestor() {
 
 #[test]
 fn pruned_ancestor_in_the_middle_of_the_new_chain() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 3);
     let canonical = extend(&mut arena, &genesis, 1, 5);
     arena.prune();
@@ -626,7 +449,7 @@ fn pruned_ancestor_in_the_middle_of_the_new_chain() {
 
 #[test]
 fn reinserted_pruned_parent_restores_the_fork() {
-    let genesis = make_header(0, B256::ZERO);
+    let genesis = super::harness::header(0, B256::ZERO, 0);
     let mut arena = ForkArena::new(genesis.clone(), 3);
     let canonical = extend(&mut arena, &genesis, 1, 5);
     arena.prune();

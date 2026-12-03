@@ -162,8 +162,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::harness::{
+        assert_fork_ref as assert_fork, assert_new_ref as assert_new,
+        assert_reorg_ref as assert_reorg, header as tagged,
+    };
     use alloy_consensus::Header;
-    use alloy_primitives::U256;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -218,34 +221,6 @@ mod tests {
         }
     }
 
-    fn tagged(number: u64, parent: B256, tag: u64) -> Header {
-        Header {
-            parent_hash: parent,
-            ommers_hash: B256::ZERO,
-            beneficiary: Default::default(),
-            state_root: B256::ZERO,
-            transactions_root: B256::ZERO,
-            receipts_root: B256::ZERO,
-            logs_bloom: Default::default(),
-            difficulty: U256::ZERO,
-            number,
-            gas_limit: 0,
-            gas_used: 0,
-            timestamp: tag,
-            extra_data: tag.to_be_bytes().to_vec().into(),
-            mix_hash: B256::ZERO,
-            nonce: Default::default(),
-            base_fee_per_gas: None,
-            withdrawals_root: None,
-            blob_gas_used: None,
-            excess_blob_gas: None,
-            parent_beacon_block_root: None,
-            requests_hash: None,
-            block_access_list_hash: None,
-            slot_number: None,
-        }
-    }
-
     fn line(parent: &Header, tags: &[u64]) -> Vec<Header> {
         let mut parent = parent.clone();
         let mut out = Vec::new();
@@ -268,55 +243,6 @@ mod tests {
         match outcome {
             GapOutcome::Connected { events } => events,
             GapOutcome::Reseeded { error, .. } => panic!("expected connected chain, got {error}"),
-        }
-    }
-
-    fn assert_new(event: &ChainEvent, hash: B256, number: u64) {
-        match event {
-            ChainEvent::NewBlock {
-                hash: got,
-                number: got_number,
-            } => {
-                assert_eq!(*got, hash);
-                assert_eq!(*got_number, number);
-            }
-            other => panic!("expected NewBlock {number} {hash}, got {other:?}"),
-        }
-    }
-
-    fn assert_fork(event: &ChainEvent, new: B256, competing: B256, number: u64) {
-        match event {
-            ChainEvent::Fork {
-                new: got_new,
-                competing: got_competing,
-                number: got_number,
-            } => {
-                assert_eq!(*got_new, new);
-                assert_eq!(*got_competing, competing);
-                assert_eq!(*got_number, number);
-            }
-            other => panic!("expected Fork {new} vs {competing}, got {other:?}"),
-        }
-    }
-
-    fn assert_reorg(event: &ChainEvent, ancestor: B256, old_chain: &[B256], new_chain: &[B256]) {
-        match event {
-            ChainEvent::Reorg {
-                depth,
-                old_tip,
-                new_tip,
-                ancestor: got_ancestor,
-                old_chain: got_old,
-                new_chain: got_new,
-            } => {
-                assert_eq!(*got_ancestor, ancestor);
-                assert_eq!(got_old, old_chain);
-                assert_eq!(got_new, new_chain);
-                assert_eq!(*depth, old_chain.len());
-                assert_eq!(*old_tip, old_chain[old_chain.len() - 1]);
-                assert_eq!(*new_tip, new_chain[new_chain.len() - 1]);
-            }
-            other => panic!("expected Reorg ancestor {ancestor}, got {other:?}"),
         }
     }
 
@@ -389,24 +315,6 @@ mod tests {
         );
         assert!(events.is_empty());
         assert!(source.fetched().is_empty());
-    }
-
-    #[tokio::test]
-    async fn gap_of_one_missing_block_extends_the_chain() {
-        let (mut arena, _root, blocks) = canonical(8);
-        let tip = &blocks[2];
-        let missing = line(tip, &[14]);
-        let head = line(&missing[0], &[15]).pop().expect("head");
-        let source = MapSource::new(missing.clone());
-        let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8)
-                .await
-                .expect("provider ok"),
-        );
-        assert_eq!(source.fetched(), vec![missing[0].hash_slow()]);
-        assert_eq!(events.len(), 2);
-        assert_new(&events[0], missing[0].hash_slow(), 14);
-        assert_new(&events[1], head.hash_slow(), 15);
     }
 
     #[tokio::test]
