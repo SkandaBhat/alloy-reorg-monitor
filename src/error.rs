@@ -7,7 +7,6 @@ use thiserror::Error;
 /// [`crate::ReorgProvider::spawn_reorg_monitor`] logs this and does not return it.
 /// [`Self::Provider`] while loading genesis, [`Self::NoGenesis`], [`Self::WatchBlocks`], and [`Self::FeedEnded`] stop the detector.
 /// [`Self::DeepReorg`] reseeds the tree, emits [`crate::ChainEvent::DeepReorg`], and the detector keeps running.
-/// A variant can be added without a breaking change.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ReorgError {

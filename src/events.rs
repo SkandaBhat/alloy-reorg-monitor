@@ -7,9 +7,8 @@ use tokio::sync::broadcast;
 /// moves the tip only when it extends the tip, or when its number is higher. At equal height the
 /// first header stays the tip until the provider reports the other one as its head. Extending a
 /// non-canonical branch emits nothing when that header does not compete with a canonical sibling.
-/// Seeing the same hash again emits nothing.
-///
-/// Match with a wildcard arm. A variant can be added without a breaking change.
+/// A stored hash emits nothing unless the provider reports it as the head and it is not already
+/// the tip.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -22,8 +21,6 @@ pub enum ChainEvent {
         number: u64,
     },
     /// The parent already has a canonical child, and this header did not become the tip.
-    ///
-    /// `competing` is that child.
     Fork {
         /// Hash of the new header.
         new: B256,
@@ -35,10 +32,7 @@ pub enum ChainEvent {
     /// The tip moved, and the new tip does not extend the previous tip.
     ///
     /// A shorter head and a same-height head count. `new_chain` is empty when the new tip is
-    /// `ancestor`. Both chains list only headers still in the tree, oldest first. `depth` is
-    /// `old_chain.len()`. `ancestor` is the newest shared header still stored. After pruning
-    /// drops that header, `ancestor` is the parent hash still named by the oldest retained
-    /// header on each side.
+    /// `ancestor`.
     Reorg {
         /// `old_chain.len()`.
         depth: usize,

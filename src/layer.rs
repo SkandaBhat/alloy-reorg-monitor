@@ -15,8 +15,6 @@ use std::{
 use tokio::{sync::watch, task::JoinHandle};
 
 /// Settings for the reorg detector layered onto an Alloy provider.
-///
-/// Build one with [`Self::new`] and the setters. A setting can be added without a breaking change.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ReorgLayer {
@@ -35,7 +33,8 @@ impl ReorgLayer {
         }
     }
 
-    /// Keeps this many canonical blocks behind the tip, plus one same-height sibling of each. Genesis stays.
+    /// Keeps this many canonical blocks behind the tip, and every header in that window that
+    /// shares one of their parent hashes. Genesis stays.
     pub fn lookback(mut self, lookback: usize) -> Self {
         self.lookback = lookback;
         self
@@ -154,9 +153,10 @@ where
     ///
     /// The first call starts it. A later call on any clone returns another receiver for that same task.
     /// After [`Self::shutdown`], or when the task has already finished, this returns [`crate::DetectorStopped`].
-    /// A client with a pubsub frontend is followed with `subscribe_blocks`. Other clients are polled
-    /// with `watch_blocks` at [`ReorgLayer::poll_interval`]. When the subscription stream ends, the
-    /// detector emits [`ChainEvent::FeedEnded`] and stops. It does not fall back to `watch_blocks`.
+    /// A client with a pubsub frontend is followed with `subscribe_blocks`. If that call fails, or
+    /// the client has no pubsub frontend, the detector polls with `watch_blocks` at
+    /// [`ReorgLayer::poll_interval`]. When a live subscription stream ends, the detector emits
+    /// [`ChainEvent::FeedEnded`] and stops.
     pub fn spawn_reorg_monitor(&self) -> Result<EventReceiver, crate::DetectorStopped> {
         let mut phase = lock_phase(&self.monitor.phase);
         match &mut *phase {
