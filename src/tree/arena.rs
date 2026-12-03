@@ -1,24 +1,18 @@
 use crate::events::ChainEvent;
 use alloy_consensus::BlockHeader;
 use alloy_primitives::B256;
-use hashbrown::HashMap;
-use smallvec::SmallVec;
+use std::collections::{HashMap, HashSet};
 
-pub(crate) type NodeId = u32;
-
-const GENESIS_ID: NodeId = 0;
-
-#[derive(Clone)]
-pub(crate) struct Node<H> {
-    pub(crate) header: H,
-    pub(crate) parent: Option<NodeId>,
-    pub(crate) children: SmallVec<[NodeId; 4]>,
+struct Node<H> {
+    header: H,
+    parent: Option<B256>,
+    children: Vec<B256>,
 }
 
 pub(crate) struct ForkArena<H> {
-    nodes: Vec<Node<H>>,
-    index: HashMap<B256, NodeId>,
-    best_tip: NodeId,
+    nodes: HashMap<B256, Node<H>>,
+    root: B256,
+    best_tip: B256,
     lookback: usize,
 }
 
@@ -51,109 +45,114 @@ where
     H: Clone + BlockHeader + HeaderHash,
 {
     pub(crate) fn new(genesis: H, lookback: usize) -> Self {
-        let genesis_hash = genesis.hash();
-        let genesis_node = Node {
-            header: genesis,
-            parent: None,
-            children: SmallVec::new(),
-        };
-
-        let mut nodes = Vec::with_capacity(lookback * 2);
-        nodes.push(genesis_node);
-
-        let mut index = HashMap::with_capacity(lookback * 2);
-        index.insert(genesis_hash, GENESIS_ID);
-
+        let root = genesis.hash();
+        let mut nodes = HashMap::new();
+        nodes.insert(
+            root,
+            Node {
+                header: genesis,
+                parent: None,
+                children: Vec::new(),
+            },
+        );
         Self {
             nodes,
-            index,
-            best_tip: GENESIS_ID,
+            root,
+            best_tip: root,
             lookback,
         }
     }
 
-    pub(crate) fn insert(&mut self, header: H) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
+    pub(crate) fn insert(&mut self, header: H) -> (Option<ChainEvent>, Option<B256>) {
         self.observe(header, false)
     }
 
-    pub(crate) fn observe_head(&mut self, header: H) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
+    pub(crate) fn observe_head(&mut self, header: H) -> (Option<ChainEvent>, Option<B256>) {
         self.observe(header, true)
     }
 
     pub(crate) fn contains(&self, hash: B256) -> bool {
-        self.index.contains_key(&hash)
+        self.nodes.contains_key(&hash)
     }
 
     pub(crate) fn canonical_tip(&self) -> B256 {
-        self.nodes[self.best_tip as usize].header.hash()
+        self.best_tip
     }
 
-    fn observe(&mut self, header: H, as_head: bool) -> (Option<ChainEvent>, SmallVec<[B256; 8]>) {
+    fn observe(&mut self, header: H, as_head: bool) -> (Option<ChainEvent>, Option<B256>) {
         let block_hash = header.hash();
-
-        if let Some(&existing) = self.index.get(&block_hash) {
-            return (self.adopt_existing(existing, as_head), SmallVec::new());
+        if self.nodes.contains_key(&block_hash) {
+            return (self.adopt_existing(block_hash, as_head), None);
         }
 
         let parent_hash = header.parent_hash();
-        let Some(parent_id) = self.index.get(&parent_hash).copied() else {
-            let mut missing = SmallVec::new();
-            missing.push(parent_hash);
-            return (None, missing);
-        };
+        if !self.nodes.contains_key(&parent_hash) {
+            return (None, Some(parent_hash));
+        }
 
-        let node_id = self.nodes.len() as NodeId;
-        self.nodes.push(Node {
-            header,
-            parent: Some(parent_id),
-            children: SmallVec::new(),
-        });
-        self.index.insert(block_hash, node_id);
-        self.nodes[parent_id as usize].children.push(node_id);
-        self.relink_orphans(node_id);
-
-        (self.classify(node_id, as_head), SmallVec::new())
+        self.nodes.insert(
+            block_hash,
+            Node {
+                header,
+                parent: Some(parent_hash),
+                children: Vec::new(),
+            },
+        );
+        self.nodes
+            .get_mut(&parent_hash)
+            .expect("parent is stored")
+            .children
+            .push(block_hash);
+        self.relink_orphans(block_hash);
+        (self.classify(block_hash, as_head), None)
     }
 
-    fn relink_orphans(&mut self, parent_id: NodeId) {
-        let parent_hash = self.hash_of(parent_id);
-        let mut orphans = Vec::new();
-        for (index, node) in self.nodes.iter().enumerate().skip(1) {
-            let id = index as NodeId;
-            if id != parent_id && node.parent.is_none() && node.header.parent_hash() == parent_hash
-            {
-                orphans.push(id);
-            }
-        }
-        for child_id in orphans {
-            self.nodes[child_id as usize].parent = Some(parent_id);
-            self.nodes[parent_id as usize].children.push(child_id);
+    fn relink_orphans(&mut self, parent_hash: B256) {
+        let orphans: Vec<B256> = self
+            .nodes
+            .iter()
+            .filter_map(|(&hash, node)| {
+                (hash != parent_hash
+                    && node.parent.is_none()
+                    && node.header.parent_hash() == parent_hash)
+                    .then_some(hash)
+            })
+            .collect();
+        let mut orphans = orphans;
+        orphans.sort();
+        for child in orphans {
+            self.nodes.get_mut(&child).expect("orphan").parent = Some(parent_hash);
+            self.nodes
+                .get_mut(&parent_hash)
+                .expect("parent")
+                .children
+                .push(child);
         }
     }
 
-    fn adopt_existing(&mut self, node_id: NodeId, as_head: bool) -> Option<ChainEvent> {
-        if !as_head || node_id == self.best_tip {
+    fn adopt_existing(&mut self, hash: B256, as_head: bool) -> Option<ChainEvent> {
+        if !as_head || hash == self.best_tip {
             return None;
         }
-        Some(self.move_tip(node_id))
+        Some(self.move_tip(hash))
     }
 
-    fn classify(&mut self, node_id: NodeId, as_head: bool) -> Option<ChainEvent> {
+    fn classify(&mut self, hash: B256, as_head: bool) -> Option<ChainEvent> {
         let old_tip = self.best_tip;
-        let new_number = self.nodes[node_id as usize].header.number();
-        let old_number = self.nodes[old_tip as usize].header.number();
-        let adopt = self.has_ancestor(node_id, old_tip) || as_head || new_number > old_number;
+        let new_number = self.nodes[&hash].header.number();
+        let old_number = self.nodes[&old_tip].header.number();
+        let adopt = self.has_ancestor(hash, old_tip) || as_head || new_number > old_number;
         if adopt {
-            return Some(self.move_tip(node_id));
+            return Some(self.move_tip(hash));
         }
-        self.fork_or_quiet(node_id)
+        self.fork_or_quiet(hash)
     }
 
-    fn move_tip(&mut self, new_tip: NodeId) -> ChainEvent {
+    fn move_tip(&mut self, new_tip: B256) -> ChainEvent {
         let old_tip = self.best_tip;
         self.best_tip = new_tip;
         if self.has_ancestor(new_tip, old_tip) {
-            let header = &self.nodes[new_tip as usize].header;
+            let header = &self.nodes[&new_tip].header;
             return ChainEvent::NewBlock {
                 hash: header.hash(),
                 number: header.number(),
@@ -162,15 +161,15 @@ where
         self.reorg_between(old_tip, new_tip)
     }
 
-    fn fork_or_quiet(&self, node_id: NodeId) -> Option<ChainEvent> {
-        let parent_id = self.nodes[node_id as usize].parent?;
-        let competing = self.nodes[parent_id as usize]
+    fn fork_or_quiet(&self, hash: B256) -> Option<ChainEvent> {
+        let parent = self.nodes[&hash].parent?;
+        let competing = self.nodes[&parent]
             .children
             .iter()
             .copied()
-            .find(|&child| child != node_id && self.has_ancestor(self.best_tip, child))?;
-        let new_header = &self.nodes[node_id as usize].header;
-        let competing_header = &self.nodes[competing as usize].header;
+            .find(|&child| child != hash && self.has_ancestor(self.best_tip, child))?;
+        let new_header = &self.nodes[&hash].header;
+        let competing_header = &self.nodes[&competing].header;
         Some(ChainEvent::Fork {
             new: new_header.hash(),
             competing: competing_header.hash(),
@@ -178,208 +177,155 @@ where
         })
     }
 
-    fn has_ancestor(&self, node: NodeId, ancestor: NodeId) -> bool {
-        let mut current = node;
+    fn has_ancestor(&self, mut node: B256, ancestor: B256) -> bool {
         loop {
-            if current == ancestor {
+            if node == ancestor {
                 return true;
             }
-            match self.nodes[current as usize].parent {
-                Some(parent) => current = parent,
+            match self.nodes[&node].parent {
+                Some(parent) => node = parent,
                 None => return false,
             }
         }
     }
 
-    fn reorg_between(&self, old_tip: NodeId, new_tip: NodeId) -> ChainEvent {
+    fn reorg_between(&self, old_tip: B256, new_tip: B256) -> ChainEvent {
         let diverged = self.divergent(old_tip, new_tip);
         ChainEvent::Reorg {
             depth: diverged.old_chain.len(),
-            old_tip: self.nodes[old_tip as usize].header.hash(),
-            new_tip: self.nodes[new_tip as usize].header.hash(),
+            old_tip,
+            new_tip,
             ancestor: diverged.ancestor,
             old_chain: diverged.old_chain,
             new_chain: diverged.new_chain,
         }
     }
 
-    fn divergent(&self, old_tip: NodeId, new_tip: NodeId) -> Diverged {
+    fn divergent(&self, old_tip: B256, new_tip: B256) -> Diverged {
         let old_path = self.path_from_tip(old_tip);
         let new_path = self.path_from_tip(new_tip);
 
-        if let Some(ancestor) = old_path.iter().copied().find(|id| new_path.contains(id)) {
+        if let Some(&ancestor) = old_path.iter().find(|hash| new_path.contains(hash)) {
             return Diverged {
-                ancestor: self.hash_of(ancestor),
-                old_chain: self.above(&old_path, ancestor),
-                new_chain: self.above(&new_path, ancestor),
+                ancestor,
+                old_chain: above(&old_path, ancestor),
+                new_chain: above(&new_path, ancestor),
             };
         }
 
-        let old_root = old_path[old_path.len() - 1];
-        let new_root = new_path[new_path.len() - 1];
-        let old_parent = self.nodes[old_root as usize].header.parent_hash();
-        let new_parent = self.nodes[new_root as usize].header.parent_hash();
+        let old_root = *old_path.last().expect("path includes the tip");
+        let new_root = *new_path.last().expect("path includes the tip");
+        let old_parent = self.nodes[&old_root].header.parent_hash();
+        let new_parent = self.nodes[&new_root].header.parent_hash();
 
-        if let Some(ancestor) = self.find_hash(&new_path, old_parent) {
+        if new_path.contains(&old_parent) {
             return Diverged {
                 ancestor: old_parent,
-                old_chain: self.chronological(&old_path),
-                new_chain: self.above(&new_path, ancestor),
+                old_chain: chronological(&old_path),
+                new_chain: above(&new_path, old_parent),
             };
         }
-
-        if let Some(ancestor) = self.find_hash(&old_path, new_parent) {
+        if old_path.contains(&new_parent) {
             return Diverged {
                 ancestor: new_parent,
-                old_chain: self.above(&old_path, ancestor),
-                new_chain: self.chronological(&new_path),
+                old_chain: above(&old_path, new_parent),
+                new_chain: chronological(&new_path),
             };
         }
-
         if old_parent == new_parent {
             return Diverged {
                 ancestor: old_parent,
-                old_chain: self.chronological(&old_path),
-                new_chain: self.chronological(&new_path),
+                old_chain: chronological(&old_path),
+                new_chain: chronological(&new_path),
             };
         }
-
-        if self.genesis(new_root) {
+        if new_root == self.root {
             return Diverged {
-                ancestor: self.hash_of(new_root),
-                old_chain: self.chronological(&old_path),
-                new_chain: self.above(&new_path, new_root),
+                ancestor: new_root,
+                old_chain: chronological(&old_path),
+                new_chain: above(&new_path, new_root),
             };
         }
-
-        if self.genesis(old_root) {
+        if old_root == self.root {
             return Diverged {
-                ancestor: self.hash_of(old_root),
-                old_chain: self.above(&old_path, old_root),
-                new_chain: self.chronological(&new_path),
+                ancestor: old_root,
+                old_chain: above(&old_path, old_root),
+                new_chain: chronological(&new_path),
             };
         }
 
         Diverged {
             ancestor: old_parent,
-            old_chain: self.chronological(&old_path),
-            new_chain: self.chronological(&new_path),
+            old_chain: chronological(&old_path),
+            new_chain: chronological(&new_path),
         }
     }
 
-    fn path_from_tip(&self, tip: NodeId) -> Vec<NodeId> {
+    fn path_from_tip(&self, tip: B256) -> Vec<B256> {
         let mut path = Vec::new();
         let mut current = tip;
         loop {
             path.push(current);
-            match self.nodes[current as usize].parent {
+            match self.nodes[&current].parent {
                 Some(parent) => current = parent,
                 None => return path,
             }
         }
     }
 
-    fn above(&self, path: &[NodeId], ancestor: NodeId) -> Vec<B256> {
-        let mut chain: Vec<B256> = path
-            .iter()
-            .copied()
-            .take_while(|id| *id != ancestor)
-            .map(|id| self.hash_of(id))
-            .collect();
-        chain.reverse();
-        chain
-    }
-
-    fn chronological(&self, path: &[NodeId]) -> Vec<B256> {
-        path.iter()
-            .rev()
-            .copied()
-            .map(|id| self.hash_of(id))
-            .collect()
-    }
-
-    fn hash_of(&self, node_id: NodeId) -> B256 {
-        self.nodes[node_id as usize].header.hash()
-    }
-
-    fn find_hash(&self, path: &[NodeId], hash: B256) -> Option<NodeId> {
-        path.iter().copied().find(|&id| self.hash_of(id) == hash)
-    }
-
-    fn genesis(&self, node_id: NodeId) -> bool {
-        node_id == GENESIS_ID
-    }
-
     pub(crate) fn prune(&mut self) {
-        if self.nodes.is_empty() {
-            return;
-        }
-
-        let best_height = self.nodes[self.best_tip as usize].header.number();
+        let best_height = self.nodes[&self.best_tip].header.number();
         if best_height <= self.lookback as u64 {
             return;
         }
-
         let prune_height = best_height - self.lookback as u64;
 
-        let mut keep_nodes = HashMap::new();
+        let mut keep = HashSet::new();
         let mut sibling_parents = Vec::new();
         let mut current = self.best_tip;
-
         loop {
-            let node = &self.nodes[current as usize];
+            let node = &self.nodes[&current];
             if node.header.number() >= prune_height {
-                keep_nodes.insert(current, true);
-                // The parent node may already be gone, which clears `parent`.
+                keep.insert(current);
+                // The parent may already be gone, which clears `parent`.
                 // Same-height forks still share that parent hash.
                 sibling_parents.push(node.header.parent_hash());
             }
-
-            if let Some(parent_id) = node.parent {
-                current = parent_id;
-            } else {
-                break;
+            match node.parent {
+                Some(parent) => current = parent,
+                None => break,
             }
         }
 
-        for (id, node) in self.nodes.iter().enumerate() {
+        for (&hash, node) in &self.nodes {
             if node.header.number() >= prune_height
                 && sibling_parents.contains(&node.header.parent_hash())
             {
-                keep_nodes.insert(id as NodeId, true);
+                keep.insert(hash);
             }
         }
+        keep.insert(self.root);
 
-        keep_nodes.insert(GENESIS_ID, true);
-
-        let mut new_nodes = Vec::with_capacity(keep_nodes.len());
-        let mut old_to_new = HashMap::new();
-        let mut new_index = HashMap::new();
-
-        for (old_id, node) in self.nodes.iter().enumerate() {
-            if keep_nodes.contains_key(&(old_id as NodeId)) {
-                let new_id = new_nodes.len() as NodeId;
-                old_to_new.insert(old_id as NodeId, new_id);
-                new_index.insert(node.header.hash(), new_id);
-                new_nodes.push(node.clone());
+        self.nodes.retain(|hash, _| keep.contains(hash));
+        for node in self.nodes.values_mut() {
+            if node.parent.is_some_and(|parent| !keep.contains(&parent)) {
+                node.parent = None;
             }
+            node.children.retain(|child| keep.contains(child));
         }
-
-        for node in &mut new_nodes {
-            if let Some(parent_id) = node.parent {
-                node.parent = old_to_new.get(&parent_id).copied();
-            }
-
-            node.children = node
-                .children
-                .iter()
-                .filter_map(|&child_id| old_to_new.get(&child_id).copied())
-                .collect();
-        }
-
-        self.best_tip = old_to_new[&self.best_tip];
-
-        self.nodes = new_nodes;
-        self.index = new_index;
     }
+}
+
+fn above(path: &[B256], ancestor: B256) -> Vec<B256> {
+    let mut chain: Vec<B256> = path
+        .iter()
+        .copied()
+        .take_while(|hash| *hash != ancestor)
+        .collect();
+    chain.reverse();
+    chain
+}
+
+fn chronological(path: &[B256]) -> Vec<B256> {
+    path.iter().rev().copied().collect()
 }

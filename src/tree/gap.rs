@@ -38,18 +38,17 @@ pub(crate) async fn connect<S>(
 where
     S: ParentSource,
 {
-    let (event, gaps) = arena.observe_head(head.clone());
-    if gaps.is_empty() {
+    let (event, gap) = arena.observe_head(head.clone());
+    let Some(mut next) = gap else {
         return Ok(GapOutcome::Connected {
             events: event.into_iter().collect(),
         });
-    }
+    };
     if lookback == 0 {
         return Ok(reseed(arena, head, lookback));
     }
 
     let floor = head.number().saturating_sub(lookback as u64);
-    let mut next = gaps[0];
     let mut fetched = Vec::new();
 
     while fetched.len() < lookback {
@@ -92,14 +91,11 @@ where
     GapOutcome::Connected { events }
 }
 
-fn record(
-    events: &mut Vec<ChainEvent>,
-    observed: (Option<ChainEvent>, smallvec::SmallVec<[B256; 8]>),
-) {
-    let (event, gaps) = observed;
+fn record(events: &mut Vec<ChainEvent>, observed: (Option<ChainEvent>, Option<B256>)) {
+    let (event, gap) = observed;
     debug_assert!(
-        gaps.is_empty(),
-        "filled parent is still disconnected: {gaps:?}"
+        gap.is_none(),
+        "filled parent is still disconnected: {gap:?}"
     );
     if let Some(event) = event {
         events.push(event);
@@ -263,8 +259,8 @@ mod tests {
 
     fn store(arena: &mut ForkArena<Header>, headers: &[Header]) {
         for header in headers {
-            let (event, gaps) = arena.insert(header.clone());
-            assert!(gaps.is_empty(), "setup gap {gaps:?} after {event:?}");
+            let (event, gap) = arena.insert(header.clone());
+            assert!(gap.is_none(), "setup gap {gap:?} after {event:?}");
         }
     }
 
@@ -859,8 +855,8 @@ mod tests {
     }
 
     fn observe_then_prune(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
-        let (event, gaps) = arena.observe_head(header);
-        assert!(gaps.is_empty(), "setup gap {gaps:?}");
+        let (event, gap) = arena.observe_head(header);
+        assert!(gap.is_none(), "setup gap {gap:?}");
         arena.prune();
         event
     }
@@ -895,9 +891,9 @@ mod tests {
         );
 
         let side_child = tagged(5, side.hash_slow(), 45);
-        let (event, gaps) = arena.insert(side_child.clone());
+        let (event, gap) = arena.insert(side_child.clone());
         assert!(event.is_none(), "side child became a head: {event:?}");
-        assert!(gaps.is_empty(), "setup gap {gaps:?}");
+        assert!(gap.is_none(), "setup gap {gap:?}");
 
         let replacement = tagged(5, rival.hash_slow(), 43);
         let switched = observe_then_prune(&mut arena, replacement.clone());

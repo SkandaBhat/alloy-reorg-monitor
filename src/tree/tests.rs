@@ -37,18 +37,18 @@ fn test_basic_chain() {
     let mut arena = ForkArena::new(genesis.clone(), 10);
 
     let block1 = make_header(1, genesis.hash_slow());
-    let (event, gaps) = arena.insert(block1.clone());
+    let (event, gap) = arena.insert(block1.clone());
 
-    assert!(gaps.is_empty());
+    assert!(gap.is_none());
     match event {
         Some(ChainEvent::NewBlock { number, .. }) => assert_eq!(number, 1),
         _ => panic!("Expected NewBlock event"),
     }
 
     let block2 = make_header(2, block1.hash_slow());
-    let (event, gaps) = arena.insert(block2);
+    let (event, gap) = arena.insert(block2);
 
-    assert!(gaps.is_empty());
+    assert!(gap.is_none());
     match event {
         Some(ChainEvent::NewBlock { number, .. }) => assert_eq!(number, 2),
         _ => panic!("Expected NewBlock event"),
@@ -83,11 +83,10 @@ fn test_gap_detection() {
 
     let block2_hash = B256::from([2u8; 32]);
     let block3 = make_header(3, block2_hash);
-    let (event, gaps) = arena.insert(block3);
+    let (event, gap) = arena.insert(block3);
 
     assert!(event.is_none());
-    assert_eq!(gaps.len(), 1);
-    assert_eq!(gaps[0], block2_hash);
+    assert_eq!(gap, Some(block2_hash));
 }
 
 #[test]
@@ -125,14 +124,14 @@ fn tagged(parent: &Header, number: u64, tag: u64) -> Header {
 }
 
 fn inserted(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
-    let (event, gaps) = arena.insert(header);
-    assert!(gaps.is_empty(), "unexpected gap {gaps:?}");
+    let (event, gap) = arena.insert(header);
+    assert!(gap.is_none(), "unexpected gap {gap:?}");
     event
 }
 
 fn reported(arena: &mut ForkArena<Header>, header: Header) -> Option<ChainEvent> {
-    let (event, gaps) = arena.observe_head(header);
-    assert!(gaps.is_empty(), "unexpected gap {gaps:?}");
+    let (event, gap) = arena.observe_head(header);
+    assert!(gap.is_none(), "unexpected gap {gap:?}");
     event
 }
 
@@ -409,9 +408,9 @@ fn gap_parent_insert_then_head_extends_the_same_chain() {
 
     let parent = tagged(&tip, 2, 2);
     let head = tagged(&parent, 3, 3);
-    let (event, gaps) = arena.observe_head(head.clone());
+    let (event, gap) = arena.observe_head(head.clone());
     assert_quiet(event);
-    assert_eq!(gaps.as_slice(), &[parent.hash_slow()]);
+    assert_eq!(gap, Some(parent.hash_slow()));
 
     assert_new(inserted(&mut arena, parent.clone()), parent.hash_slow(), 2);
     assert_new(reported(&mut arena, head.clone()), head.hash_slow(), 3);
@@ -430,9 +429,9 @@ fn gap_parent_sibling_then_provider_head_reorgs_once() {
 
     let side_parent = tagged(&genesis, 1, 5);
     let head = tagged(&side_parent, 2, 6);
-    let (event, gaps) = arena.observe_head(head.clone());
+    let (event, gap) = arena.observe_head(head.clone());
     assert_quiet(event);
-    assert_eq!(gaps.as_slice(), &[side_parent.hash_slow()]);
+    assert_eq!(gap, Some(side_parent.hash_slow()));
 
     assert_fork(
         inserted(&mut arena, side_parent.clone()),
@@ -462,13 +461,13 @@ fn taller_gap_parent_reorgs_and_the_following_head_is_new() {
     let mid = tagged(&side, 2, 5);
     let head = tagged(&mid, 3, 6);
 
-    let (event, gaps) = arena.observe_head(head.clone());
+    let (event, gap) = arena.observe_head(head.clone());
     assert_quiet(event);
-    assert_eq!(gaps.as_slice(), &[mid.hash_slow()]);
+    assert_eq!(gap, Some(mid.hash_slow()));
 
-    let (event, gaps) = arena.insert(mid.clone());
+    let (event, gap) = arena.insert(mid.clone());
     assert_quiet(event);
-    assert_eq!(gaps.as_slice(), &[side.hash_slow()]);
+    assert_eq!(gap, Some(side.hash_slow()));
 
     assert_fork(
         inserted(&mut arena, side.clone()),

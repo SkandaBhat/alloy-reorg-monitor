@@ -31,8 +31,6 @@ alloy-rpc-types  = "2.7"
 alloy-consensus  = "2.7"
 tokio            = { version = "1.40", features = ["rt-multi-thread","macros","sync"] }
 futures          = "0.3"
-smallvec         = "1.13"
-hashbrown        = "0.15"
 async-trait      = "0.1"
 thiserror        = "2.0"
 tracing          = "0.1"
