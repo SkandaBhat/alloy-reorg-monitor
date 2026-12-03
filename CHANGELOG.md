@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-03
+
+### Changed
+
+- The fork tree is keyed by block hash. `smallvec` and `hashbrown` are no longer direct dependencies.
+- The crate docs state each reorg rule once: the tip rule, what lookback keeps, and when a failed `subscribe_blocks` falls through to polling.
+- The tests keep one case for each reorg, fork, and prune rule, including an in-window fork that survives a second prune.
+- The public API is unchanged from 0.1.0.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
@@ -19,4 +28,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/watch_mainnet.rs` prints each `ChainEvent` from `ETH_RPC_URL`. Ctrl-C shuts the detector down. `examples/anvil_reorg_demo.rs` starts Anvil and forces a reorg with `evm_snapshot` and `evm_revert`.
 - The minimum supported Rust version is 1.94.1. The crate depends on alloy 2.7.
 
+[0.1.1]: https://github.com/SkandaBhat/alloy-reorg-monitor/releases/tag/v0.1.1
 [0.1.0]: https://github.com/SkandaBhat/alloy-reorg-monitor/releases/tag/v0.1.0
