@@ -323,27 +323,30 @@ where
         let prune_height = best_height - self.lookback as u64;
 
         let mut keep_nodes = HashMap::new();
+        let mut sibling_parents = Vec::new();
         let mut current = self.best_tip;
 
         loop {
             let node = &self.nodes[current as usize];
             if node.header.number() >= prune_height {
                 keep_nodes.insert(current, true);
-
-                if let Some(parent_id) = node.parent {
-                    let parent = &self.nodes[parent_id as usize];
-                    for &child_id in &parent.children {
-                        if self.nodes[child_id as usize].header.number() >= prune_height {
-                            keep_nodes.insert(child_id, true);
-                        }
-                    }
-                }
+                // The parent node may already be gone, which clears `parent`.
+                // Same-height forks still share that parent hash.
+                sibling_parents.push(node.header.parent_hash());
             }
 
             if let Some(parent_id) = node.parent {
                 current = parent_id;
             } else {
                 break;
+            }
+        }
+
+        for (id, node) in self.nodes.iter().enumerate() {
+            if node.header.number() >= prune_height
+                && sibling_parents.contains(&node.header.parent_hash())
+            {
+                keep_nodes.insert(id as NodeId, true);
             }
         }
 
