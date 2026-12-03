@@ -6,6 +6,8 @@ use smallvec::SmallVec;
 
 pub(crate) type NodeId = u32;
 
+const GENESIS_ID: NodeId = 0;
+
 #[derive(Clone)]
 pub(crate) struct Node<H> {
     pub(crate) header: H,
@@ -38,7 +40,6 @@ impl HeaderHash for alloy_consensus::Header {
     }
 }
 
-// Implementation for RPC types Header which wraps alloy_consensus::Header
 impl HeaderHash for alloy_rpc_types::Header {
     fn hash(&self) -> B256 {
         self.inner.hash_slow()
@@ -61,12 +62,12 @@ where
         nodes.push(genesis_node);
 
         let mut index = HashMap::with_capacity(lookback * 2);
-        index.insert(genesis_hash, 0);
+        index.insert(genesis_hash, GENESIS_ID);
 
         Self {
             nodes,
             index,
-            best_tip: 0,
+            best_tip: GENESIS_ID,
             lookback,
         }
     }
@@ -306,10 +307,9 @@ where
     }
 
     fn genesis(&self, node_id: NodeId) -> bool {
-        node_id == 0
+        node_id == GENESIS_ID
     }
 
-    /// Remove branches deeper than `best_tip.number - lookback`.
     pub(crate) fn prune(&mut self) {
         if self.nodes.is_empty() {
             return;
@@ -330,7 +330,6 @@ where
             if node.header.number() >= prune_height {
                 keep_nodes.insert(current, true);
 
-                // Also keep siblings (forks at this height)
                 if let Some(parent_id) = node.parent {
                     let parent = &self.nodes[parent_id as usize];
                     for &child_id in &parent.children {
@@ -348,8 +347,7 @@ where
             }
         }
 
-        // Always keep genesis
-        keep_nodes.insert(0, true);
+        keep_nodes.insert(GENESIS_ID, true);
 
         let mut new_nodes = Vec::with_capacity(keep_nodes.len());
         let mut old_to_new = HashMap::new();
