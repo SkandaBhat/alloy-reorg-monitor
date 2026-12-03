@@ -791,4 +791,70 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_new(&events[0], child.hash_slow(), 5);
     }
+
+    #[tokio::test]
+    async fn taller_side_chain_moves_the_tip_before_the_head() {
+        let (mut arena, root, blocks) = canonical(8);
+        let side = line(&root, &[21, 22, 23, 24]);
+        let head = line(&side[3], &[25]).pop().expect("head");
+        assert_eq!(head.number(), 15);
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, head.clone(), &source, 8)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(events.len(), 3);
+        assert_fork(&events[0], side[0].hash_slow(), blocks[0].hash_slow(), 11);
+        assert_reorg(
+            &events[1],
+            root.hash_slow(),
+            &[
+                blocks[0].hash_slow(),
+                blocks[1].hash_slow(),
+                blocks[2].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+                side[3].hash_slow(),
+            ],
+        );
+        assert_new(&events[2], head.hash_slow(), 15);
+    }
+
+    #[tokio::test]
+    async fn pruned_side_chain_refetches_the_dropped_child() {
+        let genesis = tagged(0, B256::ZERO, 0);
+        let mut arena = ForkArena::new(genesis.clone(), 4);
+        let canonical = line(&genesis, &[1, 2, 3, 4, 5, 6]);
+        store(&mut arena, &canonical);
+        let side = line(&canonical[2], &[30, 31, 32]);
+        store(&mut arena, &side);
+        arena.prune();
+
+        let source = MapSource::new(side.clone());
+        let events = events_of(
+            connect(&mut arena, side[2].clone(), &source, 4)
+                .await
+                .expect("provider ok"),
+        );
+        assert_eq!(source.fetched(), vec![side[1].hash_slow()]);
+        assert_eq!(events.len(), 1);
+        assert_reorg(
+            &events[0],
+            canonical[2].hash_slow(),
+            &[
+                canonical[3].hash_slow(),
+                canonical[4].hash_slow(),
+                canonical[5].hash_slow(),
+            ],
+            &[
+                side[0].hash_slow(),
+                side[1].hash_slow(),
+                side[2].hash_slow(),
+            ],
+        );
+    }
 }

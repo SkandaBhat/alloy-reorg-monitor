@@ -64,10 +64,11 @@ pub enum ChainEvent {
     },
     /// The canonical tip changed, and the new tip does not extend the previous tip.
     ///
-    /// The provider head becomes `new_tip` as soon as it is reported.
-    /// This includes a head whose number is lower than `old_tip`.
-    /// `new_chain` ends at that head.
-    /// A later header that extends it emits [`NewBlock`](Self::NewBlock).
+    /// `new_tip` is the provider head when that report moved the tip.
+    /// A head shorter than `old_tip` still becomes `new_tip`.
+    /// A gap-filled ancestor with a higher number can move the tip before that head is inserted.
+    /// The head then emits [`NewBlock`](Self::NewBlock) when it extends the new tip.
+    /// `new_chain` ends at `new_tip`.
     ///
     /// `new_chain` is empty when the new tip is `ancestor`.
     /// Both chains list only headers still in the tree.

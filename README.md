@@ -38,7 +38,7 @@ Clones of a [`ReorgProvider`] share one detector. The first [`ReorgProvider::spa
 
 [`ChainEvent`] and [`ReorgError`] are `non_exhaustive`. Keep a wildcard arm.
 
-`FeedEnded` means the subscription task has stopped. Break out of the loop. The provider still holds the sender after that event, so a later `recv` waits. Shutdown and the last drop are different. They do not emit `FeedEnded`. A receiver you already hold ends with `RecvError::Closed`.
+`FeedEnded` means the subscription task has stopped. Break out of the loop. The provider still holds the sender after that event, so a later `recv` waits. Shutdown and the last drop are different. They do not emit `FeedEnded`. A receiver you already hold ends with `RecvError::Closed`. An HTTP `watch_blocks` poller that stops does not emit an event. `recv` keeps waiting until you call `shutdown` or drop the last clone.
 
 ```rust,no_run
 use alloy_provider::{ProviderBuilder, ProviderLayer};
@@ -138,7 +138,7 @@ After a [`ChainEvent::Reorg`] or a [`ChainEvent::DeepReorg`], the next header th
 
 [`ChainEvent::Reorg`] means the tip changed, and the new tip does not extend the previous tip. The provider head becomes `new_tip` as soon as it is reported. That includes a head whose number is lower than `old_tip`.
 
-`depth` is `old_chain.len()`. Headers already dropped by pruning are not counted. `ancestor` is the newest shared block the retained headers can name. After pruning drops that block, `ancestor` is the parent hash stored on the oldest retained header of each side. `old_chain` and `new_chain` list only hashes still in the tree, oldest first. `new_chain` ends at the new head. It is empty when the new tip is `ancestor`.
+`depth` is `old_chain.len()`. Headers already dropped by pruning are not counted. `ancestor` is the newest shared block the retained headers can name. After pruning drops that block, `ancestor` is the parent hash stored on the oldest retained header of each side. `old_chain` and `new_chain` list only hashes still in the tree, oldest first. `new_chain` ends at `new_tip`. `new_tip` is the provider head when that head moved the tip. A gap-filled ancestor whose number is higher than the old tip can move the tip first. The provider head then arrives as `NewBlock` when it extends that tip. `new_chain` is empty when the new tip is `ancestor`.
 
 ### DeepReorg
 
@@ -174,7 +174,7 @@ Request timeouts are set on the Alloy provider. This layer has no timeout settin
 
 [`ReorgLayer`] is `non_exhaustive`. Build it with [`ReorgLayer::new`] and the setters. `Default` matches `new`.
 
-`lookback` is how many headers to keep behind the tip. The default is 256. Headers older than that are dropped. Genesis is kept. A `Reorg` lists only headers the tree still holds.
+`lookback` is how many blocks of the canonical chain to keep behind the tip. The default is 256. Each kept block also retains one same-height sibling. Other blocks on a side chain are dropped, and a later reorg loads them with `get_block_by_hash`. Headers below that window are dropped. Genesis is kept. A `Reorg` lists only headers the tree still holds.
 
 `channel_capacity` is the broadcast buffer. The default is 64. Tokio's `broadcast::channel` panics if the capacity is 0 or above `usize::MAX / 2`. If a receiver falls more than `capacity` messages behind, `recv` returns `RecvError::Lagged`. The next `recv` returns a later event. The quick start loop stops on that error.
 
