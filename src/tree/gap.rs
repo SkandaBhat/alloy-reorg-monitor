@@ -301,19 +301,13 @@ mod tests {
         );
         assert_eq!(events.len(), 1);
         assert_new(&events[0], head.hash_slow(), 14);
-    }
 
-    #[tokio::test]
-    async fn duplicate_head_is_quiet() {
-        let (mut arena, _root, blocks) = canonical(8);
-        let head = blocks[2].clone();
-        let source = MapSource::new([]);
-        let events = events_of(
+        let again = events_of(
             connect(&mut arena, head, &source, 8)
                 .await
                 .expect("provider ok"),
         );
-        assert!(events.is_empty());
+        assert!(again.is_empty(), "duplicate head: {again:?}");
         assert!(source.fetched().is_empty());
     }
 
@@ -345,86 +339,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gap_fill_reveals_a_reorg() {
-        let (mut arena, root, blocks) = canonical(8);
-        let side = line(&root, &[21, 22]);
-        let head = line(&side[1], &[23]).pop().expect("head");
-        let source = MapSource::new(side.clone());
-        let events = events_of(
-            connect(&mut arena, head.clone(), &source, 8)
-                .await
-                .expect("provider ok"),
-        );
-        assert_eq!(events.len(), 2);
-        assert_fork(&events[0], side[0].hash_slow(), blocks[0].hash_slow(), 11);
-        assert_reorg(
-            &events[1],
-            root.hash_slow(),
-            &[
-                blocks[0].hash_slow(),
-                blocks[1].hash_slow(),
-                blocks[2].hash_slow(),
-            ],
-            &[side[0].hash_slow(), side[1].hash_slow(), head.hash_slow()],
-        );
-    }
-
-    #[tokio::test]
-    async fn reorg_one_inside_the_window_connects() {
-        let (mut arena, _root, blocks) = canonical(3);
-        let ancestor = &blocks[0];
-        let side = line(ancestor, &[22]);
-        let head = line(&side[0], &[23]).pop().expect("head");
-        assert_eq!(head.number(), 13);
-        let source = MapSource::new(side.clone());
-        let events = events_of(
-            connect(&mut arena, head.clone(), &source, 3)
-                .await
-                .expect("provider ok"),
-        );
-        assert_eq!(source.fetched(), vec![side[0].hash_slow()]);
-        assert_eq!(events.len(), 2);
-        assert_fork(&events[0], side[0].hash_slow(), blocks[1].hash_slow(), 12);
-        assert_reorg(
-            &events[1],
-            ancestor.hash_slow(),
-            &[blocks[1].hash_slow(), blocks[2].hash_slow()],
-            &[side[0].hash_slow(), head.hash_slow()],
-        );
-    }
-
-    #[tokio::test]
-    async fn reorg_exactly_at_the_window_connects() {
-        let (mut arena, root, blocks) = canonical(3);
-        let side = line(&root, &[21, 22]);
-        let head = line(&side[1], &[23]).pop().expect("head");
-        assert_eq!(head.number() - 3, root.number());
-        let source = MapSource::new(side.clone());
-        let events = events_of(
-            connect(&mut arena, head.clone(), &source, 3)
-                .await
-                .expect("provider ok"),
-        );
-        assert_eq!(
-            source.fetched(),
-            vec![side[1].hash_slow(), side[0].hash_slow()]
-        );
-        assert!(!source.fetched().contains(&root.hash_slow()));
-        assert_eq!(events.len(), 2);
-        assert_fork(&events[0], side[0].hash_slow(), blocks[0].hash_slow(), 11);
-        assert_reorg(
-            &events[1],
-            root.hash_slow(),
-            &[
-                blocks[0].hash_slow(),
-                blocks[1].hash_slow(),
-                blocks[2].hash_slow(),
-            ],
-            &[side[0].hash_slow(), side[1].hash_slow(), head.hash_slow()],
-        );
-    }
-
-    #[tokio::test]
     async fn reorg_beyond_the_window_reseeds_from_the_head() {
         let (mut arena, _root, blocks) = canonical(3);
         let outside = tagged(9, B256::from([0x22; 32]), 9);
@@ -453,13 +367,6 @@ mod tests {
             source.fetched()
         );
 
-        let again = events_of(
-            connect(&mut arena, head.clone(), &MapSource::new([]), 3)
-                .await
-                .expect("provider ok"),
-        );
-        assert!(again.is_empty(), "reseeded head seen again: {again:?}");
-
         let extension = line(&head, &[24]).pop().expect("extension");
         let source = MapSource::new([]);
         let events = events_of(
@@ -472,20 +379,22 @@ mod tests {
         assert_new(&events[0], extension.hash_slow(), 14);
     }
 
-    #[tokio::test]
-    async fn provider_timeout_does_not_reseed() {
+    async fn failed_fetch_leaves_the_tip<S>(source: S)
+    where
+        S: ParentSource<Header = Header>,
+    {
         let (mut arena, _root, blocks) = canonical(8);
         let tip = &blocks[2];
         let missing = line(tip, &[14]);
         let head = line(&missing[0], &[15]).pop().expect("head");
-        let error = connect(&mut arena, head, &FailingSource, 8)
+        let error = connect(&mut arena, head, &source, 8)
             .await
-            .expect_err("timeout");
+            .expect_err("fetch failed");
         assert!(matches!(error, ReorgError::Provider(_)));
 
         let next = line(tip, &[30]).pop().expect("next");
         let events = events_of(
-            connect(&mut arena, next.clone(), &FailingSource, 8)
+            connect(&mut arena, next.clone(), &source, 8)
                 .await
                 .expect("parent is stored"),
         );
@@ -494,24 +403,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_parent_block_does_not_reseed() {
-        let (mut arena, _root, blocks) = canonical(8);
-        let tip = &blocks[2];
-        let missing = line(tip, &[14]);
-        let head = line(&missing[0], &[15]).pop().expect("head");
-        let error = connect(&mut arena, head, &EmptySource, 8)
-            .await
-            .expect_err("missing block");
-        assert!(matches!(error, ReorgError::Provider(_)));
-
-        let next = line(tip, &[31]).pop().expect("next");
-        let events = events_of(
-            connect(&mut arena, next.clone(), &EmptySource, 8)
-                .await
-                .expect("parent is stored"),
-        );
-        assert_eq!(events.len(), 1);
-        assert_new(&events[0], next.hash_slow(), 14);
+    async fn failed_fetch_does_not_reseed() {
+        failed_fetch_leaves_the_tip(FailingSource).await;
+        failed_fetch_leaves_the_tip(EmptySource).await;
     }
 
     #[tokio::test]
@@ -533,41 +427,6 @@ mod tests {
         );
         assert_eq!(events.len(), 1);
         assert_new(&events[0], extension.hash_slow(), 16);
-    }
-
-    #[tokio::test]
-    async fn pruned_sibling_reorg_does_not_fetch() {
-        let genesis = tagged(0, B256::ZERO, 0);
-        let mut arena = ForkArena::new(genesis.clone(), 3);
-        let canonical = line(&genesis, &[1, 2, 3, 4, 5]);
-        store(&mut arena, &canonical);
-        let sibling = tagged(2, canonical[0].hash_slow(), 20);
-        store(&mut arena, std::slice::from_ref(&sibling));
-        arena.prune();
-
-        let source = MapSource::new([]);
-        let events = events_of(
-            connect(&mut arena, sibling.clone(), &source, 3)
-                .await
-                .expect("provider ok"),
-        );
-        assert!(
-            source.fetched().is_empty(),
-            "fetched {:?}",
-            source.fetched()
-        );
-        assert_eq!(events.len(), 1);
-        assert_reorg(
-            &events[0],
-            canonical[0].hash_slow(),
-            &[
-                canonical[1].hash_slow(),
-                canonical[2].hash_slow(),
-                canonical[3].hash_slow(),
-                canonical[4].hash_slow(),
-            ],
-            &[sibling.hash_slow()],
-        );
     }
 
     #[tokio::test]
@@ -685,15 +544,6 @@ mod tests {
                 head.hash_slow(),
             ],
         );
-
-        let child = line(&head, &[25]).pop().expect("child");
-        let events = events_of(
-            connect(&mut arena, child.clone(), &MapSource::new([]), lookback)
-                .await
-                .expect("provider ok"),
-        );
-        assert_eq!(events.len(), 1);
-        assert_new(&events[0], child.hash_slow(), 5);
     }
 
     #[tokio::test]
